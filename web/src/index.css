@@ -1,0 +1,314 @@
+:root {
+  color-scheme: dark;
+  --bg: #12110e;
+  --bg-raise: #1b1914;
+  --bg-inset: #16140f;
+  --line: #3a3428;
+  --ink: #f4efe4;
+  --muted: #b7ad9a;
+  --brass: #c6a56a;
+  --brass-ink: #1a160e;
+  --pass: #8fad78;
+  --fail: #d27a68;
+  --pending: #c6a56a;
+  --danger: #e7b2a6;
+  --focus: #f0d7a2;
+  font-family: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background:
+    radial-gradient(1200px 500px at 10% -10%, #2a2418 0%, transparent 55%),
+    var(--bg);
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.skip {
+  position: absolute;
+  left: -999px;
+}
+
+.skip:focus {
+  left: 12px;
+  top: 12px;
+  background: var(--brass);
+  color: var(--brass-ink);
+  padding: 8px 12px;
+}
+
+.desk {
+  width: min(1180px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 28px 0 64px;
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: flex-end;
+}
+
+.eyebrow,
+.quiet,
+.field-hint,
+.bit-kicker,
+dt {
+  color: var(--muted);
+}
+
+.eyebrow {
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+
+h1,
+h2,
+h3 {
+  font-family: Newsreader, 'Iowan Old Style', serif;
+  font-weight: 550;
+  margin: 0;
+}
+
+h1 {
+  font-size: clamp(40px, 7vw, 68px);
+  letter-spacing: -0.03em;
+}
+
+.lede {
+  max-width: 42rem;
+  color: #ddd4c4;
+}
+
+.top-meta {
+  text-align: right;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.top-meta p {
+  margin: 0 0 4px;
+}
+
+.banner,
+.notice,
+.panel,
+.bit {
+  border: 1px solid var(--line);
+  background: var(--bg-raise);
+}
+
+.banner,
+.notice {
+  margin-top: 20px;
+  padding: 12px 14px;
+}
+
+.notice-error {
+  border-color: #7a4338;
+  color: var(--danger);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.seg {
+  display: flex;
+  border: 1px solid var(--line);
+}
+
+.seg button,
+.ghost,
+.actions button,
+.sample-row button,
+.toolbar > button {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+}
+
+.seg button {
+  border: 0;
+  border-right: 1px solid var(--line);
+}
+
+.seg button:last-child {
+  border-right: 0;
+}
+
+.seg button.on,
+.actions button:not(.ghost) {
+  background: var(--brass);
+  color: var(--brass-ink);
+  border-color: var(--brass);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 16px;
+}
+
+.panel {
+  padding: 18px;
+}
+
+.panel-head {
+  margin-bottom: 16px;
+}
+
+.sample-row,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: 13px;
+}
+
+input,
+select {
+  background: var(--bg-inset);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+}
+
+input:focus,
+select:focus,
+button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.bits {
+  display: grid;
+  gap: 10px;
+}
+
+.bit {
+  padding: 12px 14px;
+}
+
+.bit-value {
+  margin: 4px 0 0;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 22px;
+}
+
+.bit-pass .bit-value {
+  color: var(--pass);
+}
+
+.bit-fail .bit-value {
+  color: var(--fail);
+}
+
+.bit-pending .bit-value {
+  color: var(--pending);
+}
+
+.public-list {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+}
+
+.public-list div {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+dd {
+  margin: 0;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.empty {
+  padding: 28px 8px;
+}
+
+.leaks {
+  margin-top: 16px;
+}
+
+.leak-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.leak-grid h3 {
+  font-size: 18px;
+  margin-bottom: 6px;
+}
+
+.leak-grid p {
+  margin: 0;
+  color: #ddd4c4;
+}
+
+@media (max-width: 860px) {
+  .top,
+  .grid,
+  .fields,
+  .leak-grid,
+  .public-list div {
+    grid-template-columns: 1fr;
+    display: grid;
+  }
+
+  .top-meta {
+    text-align: left;
+  }
+}
