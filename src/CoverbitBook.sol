@@ -163,6 +163,7 @@ contract CoverbitBook is ZamaMultiChainConfig {
         if (auditor == address(0)) revert ZeroAddress();
         book.auditor = auditor;
         _allowAll(book, auditor);
+        if (book.computedAt != 0) _allowBits(book, msg.sender);
         emit AuditorSet(msg.sender, auditor);
     }
 
@@ -233,6 +234,17 @@ contract CoverbitBook is ZamaMultiChainConfig {
     {
         Book storage book = _books[owner];
         return (book.bitsPublished, book.hedgePass, book.leveragePass, book.drawdownPass);
+    }
+
+    /// @notice Handles a client needs to request public decryption of the three bits.
+    ///         Returns zero handles until risk has been computed.
+    function bitHandles(address owner)
+        external
+        view
+        returns (bytes32 hedgeHandle, bytes32 leverageHandle, bytes32 drawdownHandle)
+    {
+        Book storage book = _books[owner];
+        return (FHE.toBytes32(book.hedgeOk), FHE.toBytes32(book.leverageOk), FHE.toBytes32(book.drawdownOk));
     }
 
     function auditorOf(address owner) external view returns (address) {
@@ -385,30 +397,31 @@ contract CoverbitBook is ZamaMultiChainConfig {
     }
 
     function _allowField(euint64 value, Book storage book, address owner) private {
+        if (!FHE.isInitialized(value)) return;
         FHE.allowThis(value);
         FHE.allow(value, owner);
         if (book.auditor != address(0)) FHE.allow(value, book.auditor);
     }
 
+    function _allowUint64(euint64 value, address account) private {
+        if (!FHE.isInitialized(value)) return;
+        FHE.allowThis(value);
+        FHE.allow(value, account);
+    }
+
     function _allowAll(Book storage book, address account) private {
-        FHE.allowThis(book.inventory);
-        FHE.allow(book.inventory, account);
-        FHE.allowThis(book.hedgeSize);
-        FHE.allow(book.hedgeSize, account);
-        FHE.allowThis(book.hedgeSide);
-        FHE.allow(book.hedgeSide, account);
-        FHE.allowThis(book.collateral);
-        FHE.allow(book.collateral, account);
-        FHE.allowThis(book.entryPrice);
-        FHE.allow(book.entryPrice, account);
-        FHE.allowThis(book.hedgeMinBps);
-        FHE.allow(book.hedgeMinBps, account);
-        FHE.allowThis(book.hedgeMaxBps);
-        FHE.allow(book.hedgeMaxBps, account);
-        FHE.allowThis(book.leverageCap);
-        FHE.allow(book.leverageCap, account);
-        FHE.allowThis(book.drawdownCapBps);
-        FHE.allow(book.drawdownCapBps, account);
+        _allowUint64(book.inventory, account);
+        _allowUint64(book.hedgeSize, account);
+        if (FHE.isInitialized(book.hedgeSide)) {
+            FHE.allowThis(book.hedgeSide);
+            FHE.allow(book.hedgeSide, account);
+        }
+        _allowUint64(book.collateral, account);
+        _allowUint64(book.entryPrice, account);
+        _allowUint64(book.hedgeMinBps, account);
+        _allowUint64(book.hedgeMaxBps, account);
+        _allowUint64(book.leverageCap, account);
+        _allowUint64(book.drawdownCapBps, account);
     }
 
     function _touch(Book storage book) private {
