@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   CUSDC_MOCK,
   MARKET_ID_LABEL,
@@ -14,9 +14,28 @@ import {
   formatLeverage,
   type BookInput,
   type HedgeSide,
+  type RiskBits,
   type RiskSnapshot,
 } from './lib/risk'
-import { bookAddress, connectWallet, createZamaSdk, encryptBookField, oracleAddress } from './lib/zama'
+import {
+  asOwnerAddress,
+  bookAddress,
+  connectWallet,
+  createZamaSdk,
+  decryptLiveBook,
+  errorMessage,
+  oracleAddress,
+  publishLiveBits,
+  readOracleMark,
+  readPublicState,
+  recordLiveBook,
+  stampFromChain,
+  unwrapCusdc,
+  usdcDecimals,
+  wrapCusdc,
+  type DecryptedBook,
+  type PublicBookState,
+} from './lib/zama'
 
 type View = 'owner' | 'lender'
 type Mode = 'demo' | 'testnet'
@@ -115,15 +134,62 @@ export default function App() {
   const [session, setSession] = useState<Session>(EMPTY_SESSION)
   const [fillLabel, setFillLabel] = useState('No book recorded')
   const [notice, setNotice] = useState<string | null>(null)
+  const [txHashes, setTxHashes] = useState<string[]>([])
+  const [lenderOwner, setLenderOwner] = useState('')
+  const [wrapAmount, setWrapAmount] = useState(0)
+  const [chainBits, setChainBits] = useState<RiskBits | null>(null)
+  const [internals, setInternals] = useState<DecryptedBook | null>(null)
+  const [publicBook, setPublicBook] = useState<PublicBookState | null>(null)
 
   const snapshot: RiskSnapshot | null = useMemo(() => {
     if (!session.recorded) return null
+    if (mode === 'testnet' && internals) return computeRisk(internals, mark)
     return computeRisk(book, mark)
-  }, [book, mark, session.recorded])
+  }, [book, internals, mark, mode, session.recorded])
+
+  const bits: RiskBits | null = mode === 'testnet' ? chainBits : snapshot
+
+  useEffect(() => {
+    if (mode !== 'testnet' || !deployedOracle) return
+    readOracleMark()
+      .then((next) => setMark(next))
+      .catch((cause) => setError(errorMessage(cause, 'Could not read the public mark.')))
+  }, [mode, deployedOracle])
+
+  function rememberHash(label: string, hash: string) {
+    setTxHashes((current) => [`${label} ${hash}`, ...current].slice(0, 12))
+  }
+
+  function applyPublicState(state: PublicBookState, owner: string) {
+    setPublicBook(state)
+    setMark(Number(state.mark) || mark)
+    setSession((current) => ({
+      ...current,
+      recorded: state.open,
+      bitsReady: state.bitsPublished,
+      recordedAt: stampFromChain(state.recordedAt),
+      computedAt: stampFromChain(state.computedAt),
+      bitsAt: stampFromChain(state.bitsPublishedAt),
+      auditor: state.auditor === '0x0000000000000000000000000000000000000000' ? current.auditor : state.auditor,
+      owner,
+    }))
+    setChainBits(
+      state.bitsPublished
+        ? { hedgePass: state.hedgePass, leveragePass: state.leveragePass, drawdownPass: state.drawdownPass }
+        : null,
+    )
+    if (state.open) {
+      setFillLabel('User-entered inventory · encrypted book on BSC testnet')
+    }
+  }
 
   function patchBook(patch: Partial<BookInput>) {
     setBook((current) => ({ ...current, ...patch }))
     setSession((current) => ({ ...current, bitsReady: false, permitted: current.permitted }))
+    if (mode === 'testnet') {
+      setChainBits(null)
+      setInternals(null)
+    }
   }
 
   function switchMode(next: Mode) {
@@ -131,6 +197,10 @@ export default function App() {
     setError(null)
     setNotice(null)
     setStatus('idle')
+    setTxHashes([])
+    setChainBits(null)
+    setInternals(null)
+    setPublicBook(null)
     setSession({
       ...EMPTY_SESSION,
       owner: wallet ?? 'demo-owner.coverbit',
@@ -151,6 +221,8 @@ export default function App() {
       ...EMPTY_SESSION,
       owner: wallet ?? 'demo-owner.coverbit',
     })
+    setChainBits(null)
+    setInternals(null)
   }
 
   async function recordDemo() {
@@ -186,10 +258,36 @@ export default function App() {
     }
     setStatus('loading')
     setError(null)
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    setSession((current) => ({ ...current, permitted: true }))
-    setNotice('Permit decrypt complete. Owner internals are visible on this desk only.')
-    setStatus('idle')
+    if (mode === 'demo') {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      setSession((current) => ({ ...current, permitted: true }))
+      setNotice('Permit decrypt complete. Owner internals are visible on this desk only.')
+      setStatus('idle')
+      return
+    }
+    if (!deployedBook) {
+      setStatus('error')
+      setError('No CoverbitBook address is configured. Stay on the labeled local demo path.')
+      return
+    }
+    if (!wallet) {
+      setStatus('error')
+      setError('Connect a wallet on BSC testnet before a permit decrypt.')
+      return
+    }
+    try {
+      const clients = await createZamaSdk(wallet as `0x${string}`)
+      const owner = asOwnerAddress(session.owner || wallet)
+      const decrypted = await decryptLiveBook(clients, owner)
+      setInternals(decrypted)
+      setBook(decrypted)
+      setSession((current) => ({ ...current, permitted: true }))
+      setNotice('Permit decrypt complete. Owner internals are visible on this desk only.')
+      setStatus('idle')
+    } catch (cause) {
+      setStatus('error')
+      setError(errorMessage(cause, 'Permit decrypt failed.'))
+    }
   }
 
   async function publishBits() {
@@ -199,16 +297,41 @@ export default function App() {
     }
     setStatus('loading')
     setError(null)
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    const stamp = nowLabel()
-    setSession((current) => ({
-      ...current,
-      bitsReady: true,
-      computedAt: stamp,
-      bitsAt: stamp,
-    }))
-    setNotice('Public bits published. A lender can read pass or fail without seeing the book.')
-    setStatus('idle')
+    if (mode === 'demo') {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      const stamp = nowLabel()
+      setSession((current) => ({
+        ...current,
+        bitsReady: true,
+        computedAt: stamp,
+        bitsAt: stamp,
+      }))
+      setNotice('Public bits published. A lender can read pass or fail without seeing the book.')
+      setStatus('idle')
+      return
+    }
+    if (!deployedBook) {
+      setStatus('error')
+      setError('No CoverbitBook address is configured. Stay on the labeled local demo path.')
+      return
+    }
+    if (!wallet) {
+      setStatus('error')
+      setError('Connect a wallet on BSC testnet before requesting public bits.')
+      return
+    }
+    try {
+      const clients = await createZamaSdk(wallet as `0x${string}`)
+      const published = await publishLiveBits(clients, rememberHash)
+      const state = await readPublicState(clients.account, clients.publicClient)
+      applyPublicState(state, clients.account)
+      setChainBits(published)
+      setNotice('Public bits published. A lender can read pass or fail without seeing the book.')
+      setStatus('idle')
+    } catch (cause) {
+      setStatus('error')
+      setError(errorMessage(cause, 'Public bit publication failed.'))
+    }
   }
 
   async function connect() {
@@ -218,6 +341,7 @@ export default function App() {
       const account = await connectWallet()
       setWallet(account)
       setSession((current) => ({ ...current, owner: account }))
+      setLenderOwner((current) => current || account)
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
@@ -239,21 +363,78 @@ export default function App() {
     setStatus('loading')
     setError(null)
     try {
-      const { sdk } = await createZamaSdk(wallet as `0x${string}`)
-      await encryptBookField(sdk, deployedBook, wallet as `0x${string}`, BigInt(book.inventory), 'euint64')
-      setError(
-        'Zama SDK encrypted the inventory for CoverbitBook. Live transaction submission still needs a funded BSC testnet deployment.',
+      const clients = await createZamaSdk(wallet as `0x${string}`)
+      await recordLiveBook(clients, book, session.auditor, rememberHash)
+      const state = await readPublicState(clients.account, clients.publicClient)
+      applyPublicState(state, clients.account)
+      setSession((current) => ({ ...current, recorded: true, permitted: false, bitsReady: false }))
+      setInternals(null)
+      setChainBits(null)
+      setFillLabel((current) =>
+        current.startsWith('Simulated')
+          ? current
+          : 'User-entered inventory · encrypted book on BSC testnet, not an attested fill',
+      )
+      setNotice(
+        'Encrypted book submitted. Collateral is a self-reported encrypted input. Permit decrypt to read internals, then request public bits.',
       )
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(cause instanceof Error ? cause.message : 'Encryption failed.')
+      setError(errorMessage(cause, 'Live book submission failed.'))
+    }
+  }
+
+  async function queryLender() {
+    if (!deployedBook) {
+      setStatus('error')
+      setError('No CoverbitBook address is configured. Stay on the labeled local demo path.')
+      return
+    }
+    setStatus('loading')
+    setError(null)
+    try {
+      const owner = asOwnerAddress(lenderOwner)
+      const state = await readPublicState(owner)
+      applyPublicState(state, owner)
+      setNotice('Lender view loaded public state and published bits only.')
+      setStatus('idle')
+    } catch (cause) {
+      setStatus('error')
+      setError(errorMessage(cause, 'Public book read failed.'))
+    }
+  }
+
+  async function wrapOrUnwrap(kind: 'wrap' | 'unwrap') {
+    if (!wallet) {
+      setStatus('error')
+      setError('Connect a wallet on BSC testnet before wrapping USDCMock.')
+      return
+    }
+    setStatus('loading')
+    setError(null)
+    try {
+      const clients = await createZamaSdk(wallet as `0x${string}`)
+      const decimals = await usdcDecimals(clients)
+      const amount = BigInt(Math.round(wrapAmount * 10 ** decimals))
+      const hash = kind === 'wrap' ? await wrapCusdc(clients, amount) : await unwrapCusdc(clients, amount)
+      rememberHash(kind === 'wrap' ? 'wrap USDCMock' : 'unwrap cUSDCMock', hash)
+      setNotice(
+        kind === 'wrap'
+          ? `Wrapped ${wrapAmount} USDCMock into cUSDCMock. The wrap amount is a public leak. Book collateral stays a self-reported encrypted input.`
+          : `Unwrapped ${wrapAmount} cUSDCMock into USDCMock. The unwrap amount is a public leak. Book collateral stays a self-reported encrypted input.`,
+      )
+      setStatus('idle')
+    } catch (cause) {
+      setStatus('error')
+      setError(errorMessage(cause, kind === 'wrap' ? 'Wrap failed.' : 'Unwrap failed.'))
     }
   }
 
   const disconnected = mode === 'testnet' && !wallet
   const empty = !session.recorded
   const bitsPending = !session.bitsReady
+  const shownInternals = internals ?? book
 
   return (
     <div className="desk">
@@ -325,6 +506,11 @@ export default function App() {
           {notice}
         </p>
       ) : null}
+      {txHashes.length > 0 ? (
+        <p className="notice" role="status">
+          Transactions: {txHashes.join(' · ')}
+        </p>
+      ) : null}
       {disconnected ? (
         <p className="notice" role="status">
           Wallet disconnected. Connect on chain 97, or switch back to the labeled local demo.
@@ -378,7 +564,7 @@ export default function App() {
                 <Field
                   id="collateral"
                   label="Collateral"
-                  hint="Encrypted quote units."
+                  hint="Encrypted quote units. Self-reported. Wrap does not fund this field."
                   value={book.collateral}
                   onChange={(collateral) => patchBook({ collateral })}
                 />
@@ -437,6 +623,25 @@ export default function App() {
                 />
                 <span className="field-hint">Only this address can be granted book decrypt rights.</span>
               </label>
+              {mode === 'testnet' ? (
+                <>
+                  <Field
+                    id="wrap-amount"
+                    label="Wrap / unwrap amount"
+                    hint="Public leak. Shields USDCMock into cUSDCMock. Does not fund encrypted book collateral."
+                    value={wrapAmount}
+                    onChange={setWrapAmount}
+                  />
+                  <div className="actions">
+                    <button type="button" className="ghost" onClick={() => wrapOrUnwrap('wrap')}>
+                      Wrap USDCMock
+                    </button>
+                    <button type="button" className="ghost" onClick={() => wrapOrUnwrap('unwrap')}>
+                      Unwrap cUSDCMock
+                    </button>
+                  </div>
+                </>
+              ) : null}
               <div className="actions">
                 <button type="button" onClick={mode === 'demo' ? recordDemo : recordOnchain}>
                   {mode === 'demo' ? 'Record encrypted book' : 'Encrypt with Zama SDK'}
@@ -450,38 +655,60 @@ export default function App() {
               </div>
             </>
           ) : (
-            <dl className="public-list">
-              <div>
-                <dt>Owner</dt>
-                <dd>{session.owner}</dd>
-              </div>
-              <div>
-                <dt>Market id</dt>
-                <dd>{MARKET_ID_LABEL}</dd>
-              </div>
-              <div>
-                <dt>Public mark</dt>
-                <dd>
-                  {mark} <span className="quiet">simulated</span>
-                </dd>
-              </div>
-              <div>
-                <dt>Book updated</dt>
-                <dd>{session.recordedAt ?? '—'}</dd>
-              </div>
-              <div>
-                <dt>Bits published</dt>
-                <dd>{session.bitsAt ?? '—'}</dd>
-              </div>
-              <div>
-                <dt>Auditor</dt>
-                <dd>{session.auditor || 'None granted'}</dd>
-              </div>
-              <div>
-                <dt>Hidden from this view</dt>
-                <dd>Inventory, hedge size, side, collateral, entry, limits, exact ratios</dd>
-              </div>
-            </dl>
+            <>
+              {mode === 'testnet' ? (
+                <>
+                  <label className="field" htmlFor="lender-owner">
+                    <span className="field-label">Owner address</span>
+                    <input
+                      id="lender-owner"
+                      type="text"
+                      placeholder="0x… book owner"
+                      value={lenderOwner}
+                      onChange={(event) => setLenderOwner(event.target.value)}
+                    />
+                    <span className="field-hint">Reads public state and published bits only.</span>
+                  </label>
+                  <div className="actions">
+                    <button type="button" onClick={queryLender}>
+                      Read public book
+                    </button>
+                  </div>
+                </>
+              ) : null}
+              <dl className="public-list">
+                <div>
+                  <dt>Owner</dt>
+                  <dd>{session.owner}</dd>
+                </div>
+                <div>
+                  <dt>Market id</dt>
+                  <dd>{MARKET_ID_LABEL}</dd>
+                </div>
+                <div>
+                  <dt>Public mark</dt>
+                  <dd>
+                    {mark} <span className="quiet">simulated</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Book updated</dt>
+                  <dd>{session.recordedAt ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Bits published</dt>
+                  <dd>{session.bitsAt ?? '—'}</dd>
+                </div>
+                <div>
+                  <dt>Auditor</dt>
+                  <dd>{session.auditor || 'None granted'}</dd>
+                </div>
+                <div>
+                  <dt>Hidden from this view</dt>
+                  <dd>Inventory, hedge size, side, collateral, entry, limits, exact ratios</dd>
+                </div>
+              </dl>
+            </>
           )}
         </section>
 
@@ -499,27 +726,27 @@ export default function App() {
           ) : (
             <>
               <div className="bits">
-                <Bit label="Hedge ratio in band" pass={Boolean(snapshot?.hedgePass)} pending={bitsPending} />
-                <Bit label="Leverage under cap" pass={Boolean(snapshot?.leveragePass)} pending={bitsPending} />
-                <Bit label="Drawdown under cap" pass={Boolean(snapshot?.drawdownPass)} pending={bitsPending} />
+                <Bit label="Hedge ratio in band" pass={Boolean(bits?.hedgePass)} pending={bitsPending} />
+                <Bit label="Leverage under cap" pass={Boolean(bits?.leveragePass)} pending={bitsPending} />
+                <Bit label="Drawdown under cap" pass={Boolean(bits?.drawdownPass)} pending={bitsPending} />
               </div>
 
               {view === 'owner' && session.permitted && snapshot ? (
                 <dl className="public-list">
                   <div>
                     <dt>Inventory</dt>
-                    <dd>{book.inventory}</dd>
+                    <dd>{shownInternals.inventory}</dd>
                   </div>
                   <div>
                     <dt>Hedge</dt>
                     <dd>
-                      {book.hedgeSize} {book.hedgeSide === 0 ? 'short' : 'long'}
+                      {shownInternals.hedgeSize} {shownInternals.hedgeSide === 0 ? 'short' : 'long'}
                     </dd>
                   </div>
                   <div>
                     <dt>Collateral / entry</dt>
                     <dd>
-                      {book.collateral} / {book.entryPrice}
+                      {shownInternals.collateral} / {shownInternals.entryPrice}
                     </dd>
                   </div>
                   <div>
@@ -567,7 +794,7 @@ export default function App() {
             <p>
               Wrap and unwrap amounts if USDCMock {USDC_MOCK.slice(0, 8)}… is shielded into cUSDCMock{' '}
               {CUSDC_MOCK.slice(0, 8)}…. Update timing. The bits themselves. RPC IP visibility. Wrappers registry{' '}
-              {WRAPPERS_REGISTRY.slice(0, 8)}….
+              {WRAPPERS_REGISTRY.slice(0, 8)}…. Book collateral stays a self-reported encrypted input.
             </p>
           </div>
           <div>
@@ -575,6 +802,7 @@ export default function App() {
             <p>
               Zama KMS and coprocessors process ciphertexts. Coverbit does not hide the book from those protocol
               parties. Oracle {deployedOracle ?? 'local demo'}.
+              {publicBook ? ` Last public read mark ${publicBook.mark.toString()}.` : ''}
             </p>
           </div>
         </div>
