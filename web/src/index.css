@@ -139,6 +139,17 @@ h1 {
   margin: 16px 0;
 }
 
+.wallet-picker {
+  margin: 0 0 16px;
+}
+
+.wallet-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 12px 0;
+}
+
 .tx-list {
   list-style: none;
   margin: 16px 0 0;
@@ -370,6 +381,7 @@ dd {
   .leak-grid,
   .story,
   .tx,
+  .wallet-options,
   .public-list div {
     grid-template-columns: 1fr;
     display: grid;

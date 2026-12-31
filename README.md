@@ -180,7 +180,7 @@ forge script script/DeployCoverbit.s.sol --rpc-url https://bsc-testnet-rpc.publi
    - `web/public/coverbit.config.json` as `book` and `oracle`
 4. Rebuild the frontend. Vite inlines `VITE_` values at build time. The JSON file is read at runtime, so a static host can pick up addresses without inventing them.
 5. For Vercel, set the same `VITE_COVERBIT_BOOK` and `VITE_COVERBIT_ORACLE` project variables, or ship the filled `coverbit.config.json`.
-6. Open the desk, connect MetaMask, allow the switch or add of chain 97, then encrypt a book.
+6. Open the desk, connect MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect, allow the switch or add of chain 97, then encrypt a book. WalletConnect needs `VITE_WALLETCONNECT_PROJECT_ID`. MetaMask, Binance Wallet, and Coinbase Wallet work without that variable.
 
 Until those addresses exist, leave `book` and `oracle` empty. The desk stays on the labeled local demo.
 

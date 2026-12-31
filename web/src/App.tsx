@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useConnect, useConnection, useDisconnect, useSwitchChain } from 'wagmi'
 import {
   BSC_TESTNET_CHAIN_ID,
   CUSDC_MOCK,
@@ -10,6 +11,9 @@ import {
   explorerTxUrl,
 } from './lib/addresses'
 import { loadCoverbitConfig } from './lib/config'
+import { WALLET_OPTIONS } from './lib/wagmi'
+import { getWalletProvider, setActiveProvider, walletConnectProjectId } from './lib/wallet'
+import type { EIP1193Provider } from 'viem'
 import {
   SAMPLE_BREACH,
   SAMPLE_HEALTHY,
@@ -24,9 +28,9 @@ import {
 import {
   asOwnerAddress,
   bookAddress,
-  connectWallet,
   createZamaSdk,
   decryptLiveBook,
+  ensureBscTestnet,
   errorMessage,
   liveDeskReady,
   oracleAddress,
@@ -145,6 +149,13 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [wallet, setWallet] = useState<string | null>(null)
   const [chainId, setChainId] = useState<number | null>(null)
+  const [walletName, setWalletName] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const connection = useConnection()
+  const { connectors, connectAsync } = useConnect()
+  const { disconnectAsync } = useDisconnect()
+  const { switchChainAsync } = useSwitchChain()
+  const walletConnectReady = Boolean(walletConnectProjectId())
   const [mark, setMark] = useState(600)
   const [book, setBook] = useState<BookInput>(EMPTY_BOOK)
   const [session, setSession] = useState<Session>(EMPTY_SESSION)
@@ -175,7 +186,20 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (!window.ethereum?.on) return
+    if (!connection.isConnected || !connection.address) {
+      setWallet(null)
+      setWalletName(null)
+      setActiveProvider(null)
+      return
+    }
+    setWallet(connection.address)
+    setWalletName(connection.connector?.name ?? 'Wallet')
+    setSession((current) => ({ ...current, owner: connection.address as string }))
+    setLenderOwner((current) => current || (connection.address as string))
+    if (typeof connection.chainId === 'number') setChainId(connection.chainId)
+
+    let cancelled = false
+    let provider: EIP1193Provider | null = null
     const onAccounts = (...args: unknown[]) => {
       const accounts = args[0] as string[] | undefined
       const next = accounts?.[0] ?? null
@@ -187,14 +211,28 @@ export default function App() {
       const parsed = typeof value === 'string' ? Number.parseInt(value, 16) : Number(value)
       setChainId(Number.isFinite(parsed) ? parsed : null)
     }
-    window.ethereum.on('accountsChanged', onAccounts)
-    window.ethereum.on('chainChanged', onChain)
-    readInjectedChainId().then(setChainId).catch(() => setChainId(null))
+
+    connection.connector
+      ?.getProvider()
+      .then((next) => {
+        if (cancelled) return
+        provider = next as EIP1193Provider
+        setActiveProvider(provider)
+        provider.on?.('accountsChanged', onAccounts)
+        provider.on?.('chainChanged', onChain)
+        return readInjectedChainId()
+      })
+      .then((nextChain) => {
+        if (!cancelled && typeof nextChain === 'number') setChainId(nextChain)
+      })
+      .catch(() => undefined)
+
     return () => {
-      window.ethereum?.removeListener?.('accountsChanged', onAccounts)
-      window.ethereum?.removeListener?.('chainChanged', onChain)
+      cancelled = true
+      provider?.removeListener?.('accountsChanged', onAccounts)
+      provider?.removeListener?.('chainChanged', onChain)
     }
-  }, [])
+  }, [connection.address, connection.chainId, connection.connector, connection.isConnected])
 
   useEffect(() => {
     if (mode !== 'testnet' || !deployedOracle) return
@@ -385,19 +423,85 @@ export default function App() {
   }
 
   async function connect() {
+    if (wallet && wrongChain) {
+      setStatus('loading')
+      setError(null)
+      try {
+        await switchChainAsync({ chainId: BSC_TESTNET_CHAIN_ID })
+        await ensureProviderOnTestnet()
+        setChainId(BSC_TESTNET_CHAIN_ID)
+        setNotice(`Wallet switched to BNB Smart Chain testnet (chain ${BSC_TESTNET_CHAIN_ID}).`)
+        setStatus('idle')
+      } catch (cause) {
+        setStatus('error')
+        setError(cause instanceof Error ? cause.message : 'Chain switch failed.')
+      }
+      return
+    }
+    if (wallet) {
+      setStatus('loading')
+      setError(null)
+      try {
+        await disconnectAsync()
+        setActiveProvider(null)
+        setWallet(null)
+        setWalletName(null)
+        setChainId(null)
+        setNotice('Wallet disconnected.')
+        setStatus('idle')
+      } catch (cause) {
+        setStatus('error')
+        setError(cause instanceof Error ? cause.message : 'Wallet disconnect failed.')
+      }
+      return
+    }
+    setPickerOpen(true)
+    setError(null)
+  }
+
+  async function ensureProviderOnTestnet() {
+    const provider = getWalletProvider()
+    if (!provider) return
+    await ensureBscTestnet()
+  }
+
+  async function connectWith(optionId: string) {
+    const option = WALLET_OPTIONS.find((item) => item.id === optionId)
+    if (!option) return
+    if (option.id === 'walletConnect' && !walletConnectReady) {
+      setError('WalletConnect needs VITE_WALLETCONNECT_PROJECT_ID. MetaMask, Binance Wallet, and Coinbase Wallet still work.')
+      return
+    }
+    const connector =
+      connectors.find((item) => item.id === option.connectorId) ??
+      connectors.find((item) => item.name === option.name)
+    if (!connector) {
+      setError(`${option.name} is not available in this browser.`)
+      return
+    }
     setStatus('loading')
     setError(null)
     try {
-      const account = await connectWallet()
+      const result = await connectAsync({ connector, chainId: BSC_TESTNET_CHAIN_ID })
+      const provider = (await connector.getProvider()) as EIP1193Provider
+      setActiveProvider(provider)
+      try {
+        await switchChainAsync({ chainId: BSC_TESTNET_CHAIN_ID })
+      } catch {
+        await ensureBscTestnet()
+      }
+      const account = result.accounts[0]
       setWallet(account)
+      setWalletName(option.name)
       setChainId(BSC_TESTNET_CHAIN_ID)
       setSession((current) => ({ ...current, owner: account }))
       setLenderOwner((current) => current || account)
-      setNotice(`Wallet connected on BNB Smart Chain testnet (chain ${BSC_TESTNET_CHAIN_ID}).`)
+      setPickerOpen(false)
+      setNotice(`${option.name} connected on BNB Smart Chain testnet (chain ${BSC_TESTNET_CHAIN_ID}).`)
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(cause instanceof Error ? cause.message : 'Wallet connection failed.')
+      setError(cause instanceof Error ? cause.message : `${option.name} connection failed.`)
     }
   }
 
@@ -653,10 +757,39 @@ export default function App() {
           {wallet
             ? wrongChain
               ? 'Switch to BSC testnet'
-              : `Wallet ${wallet.slice(0, 6)}…${wallet.slice(-4)}`
-            : 'Connect MetaMask'}
+              : `${walletName ?? 'Wallet'} ${wallet.slice(0, 6)}…${wallet.slice(-4)}`
+            : 'Connect wallet'}
         </button>
       </div>
+
+      {pickerOpen ? (
+        <section className="panel wallet-picker" aria-labelledby="wallet-heading">
+          <div className="panel-head">
+            <h2 id="wallet-heading">Connect a wallet</h2>
+            <p className="quiet">MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect. Every option switches to chain 97.</p>
+          </div>
+          <div className="wallet-options">
+            {WALLET_OPTIONS.map((option) => {
+              const disabled = option.id === 'walletConnect' && !walletConnectReady
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  className="ghost"
+                  disabled={disabled}
+                  onClick={() => connectWith(option.id)}
+                >
+                  {option.name}
+                  {disabled ? ' · needs VITE_WALLETCONNECT_PROJECT_ID' : ''}
+                </button>
+              )
+            })}
+          </div>
+          <button type="button" className="ghost" onClick={() => setPickerOpen(false)}>
+            Cancel
+          </button>
+        </section>
+      ) : null}
 
       {status === 'loading' ? (
         <p className="notice" role="status">
@@ -688,7 +821,7 @@ export default function App() {
       ) : null}
       {disconnected ? (
         <p className="notice" role="status">
-          Wallet disconnected. Connect MetaMask on chain 97, or switch back to the labeled local demo.
+          Wallet disconnected. Connect MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect on chain 97, or switch back to the labeled local demo.
         </p>
       ) : null}
       {wrongChain ? (

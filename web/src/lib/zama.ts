@@ -24,6 +24,8 @@ import { parseAddress, runtimeConfig } from './config'
 import CoverbitBookAbi from '../abi/CoverbitBook.json'
 import CoverbitMarkOracleAbi from '../abi/CoverbitMarkOracle.json'
 import type { BookInput, HedgeSide, RiskBits } from './risk'
+import { getWalletProvider } from './wallet'
+import type { EIP1193Provider } from 'viem'
 
 export type EncryptedField = {
   handle: Hex
@@ -107,32 +109,39 @@ function walletErrorCode(cause: unknown): number | null {
   return null
 }
 
+function requireProvider(): EIP1193Provider {
+  const provider = getWalletProvider()
+  if (!provider) {
+    throw new Error('No wallet connected. Use Connect wallet, or stay on the labeled local demo path.')
+  }
+  return provider
+}
+
 export async function readInjectedChainId(): Promise<number | null> {
-  if (!window.ethereum) return null
-  const chainId = (await window.ethereum.request({ method: 'eth_chainId' })) as string
+  const provider = getWalletProvider()
+  if (!provider) return null
+  const chainId = (await provider.request({ method: 'eth_chainId' })) as string
   const parsed = Number.parseInt(chainId, 16)
   return Number.isFinite(parsed) ? parsed : null
 }
 
 export async function ensureBscTestnet(): Promise<number> {
-  if (!window.ethereum) {
-    throw new Error('No injected wallet found. Use the labeled local demo path, or install a wallet for BSC testnet.')
-  }
+  const provider = requireProvider()
   const current = await readInjectedChainId()
   if (current === BSC_TESTNET_CHAIN_ID) return current
   try {
-    await window.ethereum.request({
+    await provider.request({
       method: 'wallet_switchEthereumChain',
       params: [{ chainId: BSC_TESTNET_ADD_CHAIN.chainId }],
     })
   } catch (cause) {
     if (walletErrorCode(cause) === 4902) {
-      await window.ethereum.request({
+      await provider.request({
         method: 'wallet_addEthereumChain',
         params: [BSC_TESTNET_ADD_CHAIN],
       })
     } else {
-      throw new Error('Switch MetaMask to BNB Smart Chain testnet (chain id 97).')
+      throw new Error('Switch the wallet to BNB Smart Chain testnet (chain id 97).')
     }
   }
   const after = await readInjectedChainId()
@@ -143,30 +152,28 @@ export async function ensureBscTestnet(): Promise<number> {
 }
 
 export async function connectWallet(): Promise<Address> {
-  if (!window.ethereum) {
-    throw new Error('No injected wallet found. Use the labeled local demo path, or install MetaMask for BSC testnet.')
-  }
-  const accounts = (await window.ethereum.request({ method: 'eth_requestAccounts' })) as string[]
+  const provider = requireProvider()
+  const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as string[]
   if (!accounts[0]) throw new Error('Wallet returned no account.')
   await ensureBscTestnet()
   return accounts[0] as Address
 }
 
 export async function createZamaSdk(account: Address): Promise<LiveClients> {
-  if (!window.ethereum) throw new Error('Wallet disconnected.')
+  const provider = requireProvider()
   await ensureBscTestnet()
   const client = publicClient()
   const walletClient = createWalletClient({
     account,
     chain: bscTestnetViem,
-    transport: custom(window.ethereum),
+    transport: custom(provider),
   })
   const chain = { ...bscTestnet, network: rpcUrl() }
   const config = createConfig({
     chains: [chain],
     publicClient: client,
     walletClient,
-    ethereum: window.ethereum as never,
+    ethereum: provider as never,
     relayers: { [chain.id]: web() },
   })
   return { sdk: new ZamaSDK(config), publicClient: client, walletClient, account }
