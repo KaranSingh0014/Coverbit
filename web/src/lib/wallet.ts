@@ -1,9 +1,10 @@
 import type { EIP1193Provider } from 'viem'
+import { runtimeConfig } from './config'
 
 let activeProvider: EIP1193Provider | null = null
 
 export function walletConnectProjectId(): string {
-  return (import.meta.env.VITE_WALLETCONNECT_PROJECT_ID || '').trim()
+  return (import.meta.env.VITE_WALLETCONNECT_PROJECT_ID || runtimeConfig().walletConnectProjectId || '').trim()
 }
 
 export function setActiveProvider(provider: EIP1193Provider | EthereumProvider | null) {

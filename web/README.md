@@ -1,8 +1,12 @@
 # Coverbit desk
 
-Local UI for Coverbit. See the repository README for setup, privacy model, and testnet notes.
+UI for Coverbit. See the repository README for architecture, setup, demo instructions, and testnet notes.
 
 ```bash
+cp .env.example .env
 npm install
 npm run dev
 ```
+
+Production needs `VITE_WALLETCONNECT_PROJECT_ID` before WalletConnect can open. Do not invent a project ID. MetaMask, Binance Wallet, and Coinbase Wallet work without it.
+

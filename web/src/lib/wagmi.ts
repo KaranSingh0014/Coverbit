@@ -4,47 +4,48 @@ import { coinbaseWallet, injected, walletConnect } from 'wagmi/connectors'
 import { BSC_TESTNET_RPC } from './addresses'
 import { getBinanceProvider, getMetaMaskProvider, walletConnectProjectId } from './wallet'
 
-const projectId = walletConnectProjectId()
-
-export const wagmiConfig = createConfig({
-  chains: [bscTestnet],
-  connectors: [
-    injected({
-      target: {
-        id: 'metaMask',
-        name: 'MetaMask',
-        provider: () => getMetaMaskProvider(),
-      },
-    }),
-    injected({
-      target: {
-        id: 'binanceWallet',
-        name: 'Binance Wallet',
-        provider: () => getBinanceProvider(),
-      },
-    }),
-    coinbaseWallet({
-      appName: 'Coverbit',
-    }),
-    ...(projectId
-      ? [
-          walletConnect({
-            projectId,
-            showQrModal: true,
-            metadata: {
-              name: 'Coverbit',
-              description: 'Confidential hedge-and-risk desk on BNB Chain testnet',
-              url: 'https://coverbit.vercel.app',
-              icons: ['https://coverbit.vercel.app/favicon.svg'],
-            },
-          }),
-        ]
-      : []),
-  ],
-  transports: {
-    [bscTestnet.id]: http(BSC_TESTNET_RPC),
-  },
-})
+export function createWagmiConfig() {
+  const projectId = walletConnectProjectId()
+  return createConfig({
+    chains: [bscTestnet],
+    connectors: [
+      injected({
+        target: {
+          id: 'metaMask',
+          name: 'MetaMask',
+          provider: () => getMetaMaskProvider(),
+        },
+      }),
+      injected({
+        target: {
+          id: 'binanceWallet',
+          name: 'Binance Wallet',
+          provider: () => getBinanceProvider(),
+        },
+      }),
+      coinbaseWallet({
+        appName: 'Coverbit',
+      }),
+      ...(projectId
+        ? [
+            walletConnect({
+              projectId,
+              showQrModal: true,
+              metadata: {
+                name: 'Coverbit',
+                description: 'Confidential hedge-and-risk desk on BNB Chain testnet',
+                url: 'https://coverbit.vercel.app',
+                icons: ['https://coverbit.vercel.app/favicon.svg'],
+              },
+            }),
+          ]
+        : []),
+    ],
+    transports: {
+      [bscTestnet.id]: http(BSC_TESTNET_RPC),
+    },
+  })
+}
 
 export const WALLET_OPTIONS = [
   { id: 'metaMask', name: 'MetaMask', connectorId: 'metaMask' },

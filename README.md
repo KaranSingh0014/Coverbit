@@ -1,8 +1,12 @@
 # Coverbit
 
-Coverbit is a confidential hedge-and-risk desk for BNB Chain treasuries and market makers. A desk records encrypted spot inventory and an encrypted hedge. A lender or allocator asks three questions: is the hedge ratio inside the agreed band, is leverage under the cap, and is drawdown under the cap. The chain answers with public bits. Size, side, entry, and liquidation price stay encrypted.
+Coverbit lets BNB Chain treasuries and market makers prove hedge, leverage, and drawdown limits to a lender without revealing the book.
+
+A desk records encrypted spot inventory and an encrypted hedge. A lender or allocator asks three questions: is the hedge ratio inside the agreed band, is leverage under the cap, and is drawdown under the cap. The chain answers with public bits. Size, side, entry, and liquidation price stay encrypted.
 
 Primary track: Zama, Confidential Onchain Finance, BSC testnet chain id 97.
+
+Live desk: https://coverbit.vercel.app
 
 ## What this MVP does
 
@@ -14,6 +18,7 @@ Primary track: Zama, Confidential Onchain Finance, BSC testnet chain id 97.
 6. A named auditor address can be granted decrypt rights. Everyone else sees bits, timestamps, market id, and the public mark.
 7. The frontend has an owner view after permit decrypt, and a lender view that reads public state and published bits for a queried owner.
 8. From the same desk, a connected owner can wrap USDCMock into cUSDCMock and unwrap. Wrap amounts are public. Book collateral stays a self-reported encrypted input.
+9. The dashboard keeps transaction history in the browser and shows Zama testnet relayer reachability plus live encrypt/decrypt calls.
 
 Out of MVP: matching engine, live PancakeSwap LP reads, mainnet perps, Nym routing, multi-market support.
 
@@ -39,33 +44,31 @@ Checked against [Zama testnet apps and tokens](https://docs.zama.org/protocol/ad
 | Relayer | `https://relayer.testnet.zama.org` |
 | ACL | `0x9Adac873Ae2f737AF011f0778305Cff0B220ac36` |
 
-Coverbit itself is not deployed: no funded `PRIVATE_KEY` was available on the build VM. The public Vercel desk at https://coverbit.vercel.app stays on the labeled local demo until addresses are configured. Do not invent addresses.
-
-## Live flow
-
-When `VITE_COVERBIT_BOOK` and `VITE_COVERBIT_ORACLE` are set:
-
-1. Connect a wallet on BSC testnet chain 97.
-2. Open a book if the owner does not already have one.
-3. Encrypt and submit every book field: inventory, hedge size, hedge side, collateral, entry, hedge band, leverage cap, drawdown cap.
-4. Optionally grant a named auditor.
-5. Compute risk, request public decrypt of the three bits, publish bits with the KMS proof.
-6. Owner permit-decrypt reads internals. A stranger cannot.
-7. Lender view queries an owner address and reads only public state and published bits.
-8. Transaction hashes and errors stay on the desk.
-
-If a book is updated after bits were published, the contract clears the stale public bits.
+CoverbitBook and CoverbitMarkOracle are **not deployed**. No funded `PRIVATE_KEY` was available on the build VM. The public desk at https://coverbit.vercel.app stays on the labeled local demo until real addresses are configured. Do not invent addresses.
 
 ## Architecture
 
 ```
 Owner browser
-  └─ Zama SDK encrypts book fields
-       └─ CoverbitBook stores handles, ACL to owner
-            ├─ CoverbitMarkOracle posts public mark
-            ├─ computeRisk: FHE compares/selects, no secret reverts
-            └─ requestBits + publishBits (FHE.checkSignatures)
-                 └─ Lender reads three public bits
+  ├─ Wallet: MetaMask / Binance Wallet / Coinbase Wallet / WalletConnect
+  ├─ Zama SDK ──► https://relayer.testnet.zama.org
+  │                 encrypt inputs, permit decrypt, public decrypt bits
+  └─ CoverbitBook on BSC testnet chain 97
+        ├─ stores FHE handles, ACL to owner
+        ├─ CoverbitMarkOracle posts labeled public mark
+        ├─ computeRisk: FHE compares/selects, no secret reverts
+        └─ requestBits + publishBits (FHE.checkSignatures)
+              └─ Lender reads three public bits
+```
+
+```mermaid
+flowchart LR
+  Owner[Owner wallet] --> SDK[Zama SDK]
+  SDK --> Relayer[Zama testnet relayer]
+  Owner --> Book[CoverbitBook]
+  Oracle[CoverbitMarkOracle] --> Book
+  Book --> Bits[Three public bits]
+  Bits --> Lender[Lender view]
 ```
 
 Contracts:
@@ -123,6 +126,7 @@ Coverbit does **not** hide the book from Zama protocol parties. That is a trust 
 - Local demo computes the same checks in the clear for UX; it is not FHE
 - Testnet deploy needs `PRIVATE_KEY` and faucet tBNB
 - CoverbitBook and CoverbitMarkOracle are not deployed from this workspace
+- WalletConnect on production needs `VITE_WALLETCONNECT_PROJECT_ID`
 - HCU cost of `computeRisk` should be rechecked on live BSC testnet after deploy
 
 ## Setup
@@ -136,11 +140,24 @@ forge test
 
 # frontend
 cd web
+cp .env.example .env
 npm install
 npm run dev
 ```
 
 Open the local URL Vite prints. The desk starts in labeled local demo mode.
+
+### Environment
+
+| Name | Required | Notes |
+| --- | --- | --- |
+| `VITE_COVERBIT_BOOK` | Live desk | Public CoverbitBook address. Empty keeps the labeled local demo |
+| `VITE_COVERBIT_ORACLE` | Live desk | Public CoverbitMarkOracle address |
+| `VITE_BSC_RPC` | No | Defaults to `https://bsc-testnet-rpc.publicnode.com` |
+| `VITE_WALLETCONNECT_PROJECT_ID` | WalletConnect only | Real WalletConnect Cloud project ID. Do not invent one. MetaMask, Binance Wallet, and Coinbase Wallet work without it |
+| `PRIVATE_KEY` | Deploy only | Funded BSC testnet key. Never commit or paste it into the app |
+
+The same public values can live in `web/public/coverbit.config.json` (`book`, `oracle`, `rpc`, `walletConnectProjectId`). The JSON file is read at runtime.
 
 ### Tests
 
@@ -179,15 +196,40 @@ forge script script/DeployCoverbit.s.sol --rpc-url https://bsc-testnet-rpc.publi
    - `web/.env` as `VITE_COVERBIT_BOOK` and `VITE_COVERBIT_ORACLE`, or
    - `web/public/coverbit.config.json` as `book` and `oracle`
 4. Rebuild the frontend. Vite inlines `VITE_` values at build time. The JSON file is read at runtime, so a static host can pick up addresses without inventing them.
-5. For Vercel, set the same `VITE_COVERBIT_BOOK` and `VITE_COVERBIT_ORACLE` project variables, or ship the filled `coverbit.config.json`.
-6. Open the desk, connect MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect, allow the switch or add of chain 97, then encrypt a book. WalletConnect needs `VITE_WALLETCONNECT_PROJECT_ID`. MetaMask, Binance Wallet, and Coinbase Wallet work without that variable.
+5. For Vercel, set `VITE_COVERBIT_BOOK`, `VITE_COVERBIT_ORACLE`, and `VITE_WALLETCONNECT_PROJECT_ID` as project variables, or ship the filled `coverbit.config.json`.
+6. Open the desk, connect MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect, allow the switch or add of chain 97, then encrypt a book.
 
-Until those addresses exist, leave `book` and `oracle` empty. The desk stays on the labeled local demo.
+Until those addresses exist, leave `book` and `oracle` empty. The desk stays on the labeled local demo and says the addresses are missing.
+
+## Demo instructions
+
+Hosted demo: https://coverbit.vercel.app
+
+1. Read the hero line. Coverbit is for BNB Chain treasuries and market makers proving limits to a lender.
+2. Stay on **Local demo**. Load the labeled healthy sample.
+3. Record the book, permit decrypt, then request public bits. Expect Pass / Pass / Pass.
+4. Switch to **Lender view**. Internals stay hidden. Only the three bits remain.
+5. Load the labeled breach sample and request bits again. Expect Fail on the broken checks.
+6. Open **BSC testnet**. If addresses are unset, the desk says so and does not invent them.
+7. Open **Connect wallet**. MetaMask, Binance Wallet, and Coinbase Wallet work without a WalletConnect project ID. WalletConnect stays disabled until a real ID is configured.
+8. Use the dashboard to recheck the Zama testnet relayer. Live encrypt is the path that actually calls that relayer. The local demo logs that it did not.
+
+A 1–2 minute walkthrough video and the same script are on the desk under Walkthrough.
+
+## Wallets
+
+- MetaMask: injected `window.ethereum`
+- Binance Wallet: `window.binancew3w.ethereum`, then legacy `window.BinanceChain`
+- Coinbase Wallet: wagmi Coinbase connector
+- WalletConnect: enabled only when `VITE_WALLETCONNECT_PROJECT_ID` or `coverbit.config.json` `walletConnectProjectId` is set
+
+Every option asks the wallet to switch to chain 97.
 
 ## Frontend views
 
 - **Owner desk:** enter or load a labeled sample, record the book, permit-decrypt internals, request bits, wrap or unwrap USDCMock
 - **Lender view:** query an owner, then read public mark, timestamps, market id, and the three bits only
+- **Dashboard:** path, chain, missing or configured addresses, Zama relayer status, transaction history
 - Empty, loading, error, disconnected-wallet, and transaction-hash states are on the desk
 
 ## License

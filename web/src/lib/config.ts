@@ -4,9 +4,10 @@ export type CoverbitRuntimeConfig = {
   book: string
   oracle: string
   rpc: string
+  walletConnectProjectId: string
 }
 
-let runtime: CoverbitRuntimeConfig = { book: '', oracle: '', rpc: '' }
+let runtime: CoverbitRuntimeConfig = { book: '', oracle: '', rpc: '', walletConnectProjectId: '' }
 let loaded = false
 
 export function runtimeConfig(): CoverbitRuntimeConfig {
@@ -28,6 +29,8 @@ export async function loadCoverbitConfig(): Promise<CoverbitRuntimeConfig> {
         book: typeof data.book === 'string' ? data.book.trim() : '',
         oracle: typeof data.oracle === 'string' ? data.oracle.trim() : '',
         rpc: typeof data.rpc === 'string' ? data.rpc.trim() : '',
+        walletConnectProjectId:
+          typeof data.walletConnectProjectId === 'string' ? data.walletConnectProjectId.trim() : '',
       }
     }
   } catch {

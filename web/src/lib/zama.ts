@@ -59,6 +59,7 @@ export type LiveClients = {
 
 export type TxStatus = 'submitted' | 'confirmed' | 'failed'
 export type TxHandler = (label: string, hash: Hex, status: TxStatus) => void
+export type RelayerHandler = (action: string, status: 'started' | 'ok' | 'failed', detail?: string) => void
 
 function rpcUrl() {
   return import.meta.env.VITE_BSC_RPC || runtimeConfig().rpc || BSC_TESTNET_RPC
@@ -159,7 +160,7 @@ export async function connectWallet(): Promise<Address> {
   return accounts[0] as Address
 }
 
-export async function createZamaSdk(account: Address): Promise<LiveClients> {
+export async function createZamaSdk(account: Address, onRelayer?: RelayerHandler): Promise<LiveClients> {
   const provider = requireProvider()
   await ensureBscTestnet()
   const client = publicClient()
@@ -169,14 +170,26 @@ export async function createZamaSdk(account: Address): Promise<LiveClients> {
     transport: custom(provider),
   })
   const chain = { ...bscTestnet, network: rpcUrl() }
-  const config = createConfig({
-    chains: [chain],
-    publicClient: client,
-    walletClient,
-    ethereum: provider as never,
-    relayers: { [chain.id]: web() },
-  })
-  return { sdk: new ZamaSDK(config), publicClient: client, walletClient, account }
+  onRelayer?.('open Zama SDK session', 'started', `Relayer ${bscTestnet.relayerUrl ?? 'https://relayer.testnet.zama.org'}`)
+  try {
+    const config = createConfig({
+      chains: [chain],
+      publicClient: client,
+      walletClient,
+      ethereum: provider as never,
+      relayers: { [chain.id]: web() },
+    })
+    const sdk = new ZamaSDK(config)
+    onRelayer?.('open Zama SDK session', 'ok', 'SDK bound to the Zama testnet relayer with no API key.')
+    return { sdk, publicClient: client, walletClient, account }
+  } catch (cause) {
+    onRelayer?.(
+      'open Zama SDK session',
+      'failed',
+      cause instanceof Error ? cause.message : 'Zama SDK session failed.',
+    )
+    throw cause
+  }
 }
 
 export async function encryptBookField(
@@ -185,15 +198,28 @@ export async function encryptBookField(
   userAddress: Address,
   value: bigint,
   type: 'euint64' | 'euint8',
+  label = 'book field',
+  onRelayer?: RelayerHandler,
 ): Promise<EncryptedField> {
-  const encrypted = await sdk.encrypt({
-    values: [{ value, type }],
-    contractAddress,
-    userAddress,
-  })
-  return {
-    handle: encrypted.encryptedValues[0] as Hex,
-    proof: encrypted.inputProof as Hex,
+  onRelayer?.(`encrypt ${label}`, 'started', 'Zama relayer encrypts the input and returns a handle plus proof.')
+  try {
+    const encrypted = await sdk.encrypt({
+      values: [{ value, type }],
+      contractAddress,
+      userAddress,
+    })
+    onRelayer?.(`encrypt ${label}`, 'ok', 'Ciphertext handle received from the Zama relayer.')
+    return {
+      handle: encrypted.encryptedValues[0] as Hex,
+      proof: encrypted.inputProof as Hex,
+    }
+  } catch (cause) {
+    onRelayer?.(
+      `encrypt ${label}`,
+      'failed',
+      cause instanceof Error ? cause.message : 'Zama encrypt failed.',
+    )
+    throw cause
   }
 }
 
@@ -299,6 +325,7 @@ export async function recordLiveBook(
   book: BookInput,
   auditor: string,
   onTx: TxHandler,
+  onRelayer?: RelayerHandler,
 ): Promise<void> {
   const deployed = bookAddress()
   if (!deployed) throw new Error('No CoverbitBook address is configured. Stay on the labeled local demo path.')
@@ -319,6 +346,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.inventory, 'Inventory'),
     'euint64',
+    'inventory',
+    onRelayer,
   )
   await writeBook(clients, 'setInventory', [inventory.handle, inventory.proof], onTx)
 
@@ -328,6 +357,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.hedgeSize, 'Hedge size'),
     'euint64',
+    'hedge size',
+    onRelayer,
   )
   const hedgeSide = await encryptBookField(
     clients.sdk,
@@ -335,6 +366,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.hedgeSide, 'Hedge side'),
     'euint8',
+    'hedge side',
+    onRelayer,
   )
   await writeBook(clients, 'setHedge', [hedgeSize.handle, hedgeSize.proof, hedgeSide.handle, hedgeSide.proof], onTx)
 
@@ -344,6 +377,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.collateral, 'Collateral'),
     'euint64',
+    'collateral',
+    onRelayer,
   )
   await writeBook(clients, 'setCollateral', [collateral.handle, collateral.proof], onTx)
 
@@ -353,6 +388,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.entryPrice, 'Entry price'),
     'euint64',
+    'entry price',
+    onRelayer,
   )
   await writeBook(clients, 'setEntryPrice', [entry.handle, entry.proof], onTx)
 
@@ -362,6 +399,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.hedgeMinBps, 'Hedge band min'),
     'euint64',
+    'hedge band min',
+    onRelayer,
   )
   const maxBand = await encryptBookField(
     clients.sdk,
@@ -369,6 +408,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.hedgeMaxBps, 'Hedge band max'),
     'euint64',
+    'hedge band max',
+    onRelayer,
   )
   await writeBook(clients, 'setHedgeBand', [minBand.handle, minBand.proof, maxBand.handle, maxBand.proof], onTx)
 
@@ -378,6 +419,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.leverageCap, 'Leverage cap'),
     'euint64',
+    'leverage cap',
+    onRelayer,
   )
   await writeBook(clients, 'setLeverageCap', [leverageCap.handle, leverageCap.proof], onTx)
 
@@ -387,6 +430,8 @@ export async function recordLiveBook(
     clients.account,
     asUint(book.drawdownCapBps, 'Drawdown cap'),
     'euint64',
+    'drawdown cap',
+    onRelayer,
   )
   await writeBook(clients, 'setDrawdownCap', [drawdownCap.handle, drawdownCap.proof], onTx)
 
@@ -404,7 +449,11 @@ function asClearNumber(value: unknown, label: string): number {
   throw new Error(`Could not decrypt ${label}.`)
 }
 
-export async function decryptLiveBook(clients: LiveClients, owner: Address): Promise<DecryptedBook> {
+export async function decryptLiveBook(
+  clients: LiveClients,
+  owner: Address,
+  onRelayer?: RelayerHandler,
+): Promise<DecryptedBook> {
   const deployed = bookAddress()
   if (!deployed) throw new Error('No CoverbitBook address is configured.')
 
@@ -432,9 +481,21 @@ export async function decryptLiveBook(clients: LiveClients, owner: Address): Pro
     ),
   )
 
-  const clear = await clients.sdk.decryption.decryptValues(
-    handles.map((encryptedValue) => ({ encryptedValue, contractAddress: deployed })),
-  )
+  onRelayer?.('permit decrypt book', 'started', 'Zama relayer decrypts owner handles after a signed permit.')
+  let clear: Record<string, unknown>
+  try {
+    clear = (await clients.sdk.decryption.decryptValues(
+      handles.map((encryptedValue) => ({ encryptedValue, contractAddress: deployed })),
+    )) as Record<string, unknown>
+    onRelayer?.('permit decrypt book', 'ok', 'Owner internals returned by the Zama relayer.')
+  } catch (cause) {
+    onRelayer?.(
+      'permit decrypt book',
+      'failed',
+      cause instanceof Error ? cause.message : 'Permit decrypt failed.',
+    )
+    throw cause
+  }
 
   const side = asClearNumber(clear[handles[2]], 'hedge side')
   return {
@@ -460,6 +521,7 @@ function asClearBool(value: unknown): boolean {
 export async function publishLiveBits(
   clients: LiveClients,
   onTx: TxHandler,
+  onRelayer?: RelayerHandler,
 ): Promise<RiskBits> {
   const deployed = bookAddress()
   if (!deployed) throw new Error('No CoverbitBook address is configured.')
@@ -478,7 +540,19 @@ export async function publishLiveBits(
     args: [clients.account],
   })) as readonly [Hex, Hex, Hex]
 
-  const decrypted = await clients.sdk.decryption.decryptPublicValues([handles[0], handles[1], handles[2]])
+  onRelayer?.('public decrypt bits', 'started', 'Zama relayer decrypts the three public bit handles.')
+  let decrypted: Awaited<ReturnType<LiveClients['sdk']['decryption']['decryptPublicValues']>>
+  try {
+    decrypted = await clients.sdk.decryption.decryptPublicValues([handles[0], handles[1], handles[2]])
+    onRelayer?.('public decrypt bits', 'ok', 'Public bits and KMS proof returned by the Zama relayer.')
+  } catch (cause) {
+    onRelayer?.(
+      'public decrypt bits',
+      'failed',
+      cause instanceof Error ? cause.message : 'Public decrypt failed.',
+    )
+    throw cause
+  }
   const hedgePass = asClearBool(decrypted.clearValues[handles[0]])
   const leveragePass = asClearBool(decrypted.clearValues[handles[1]])
   const drawdownPass = asClearBool(decrypted.clearValues[handles[2]])

@@ -11,6 +11,16 @@ import {
   explorerTxUrl,
 } from './lib/addresses'
 import { loadCoverbitConfig } from './lib/config'
+import {
+  loadRelayerHistory,
+  loadTxHistory,
+  nowStamp,
+  saveRelayerHistory,
+  saveTxHistory,
+  type HistoryTx,
+  type RelayerEvent,
+} from './lib/history'
+import { probeZamaRelayer, type RelayerProbe } from './lib/relayer'
 import { WALLET_OPTIONS } from './lib/wagmi'
 import { getWalletProvider, setActiveProvider, walletConnectProjectId } from './lib/wallet'
 import type { EIP1193Provider } from 'viem'
@@ -52,11 +62,7 @@ type View = 'owner' | 'lender'
 type Mode = 'demo' | 'testnet'
 type Status = 'idle' | 'loading' | 'error'
 
-type TxItem = {
-  label: string
-  hash: string
-  status: TxStatus
-}
+type TxItem = HistoryTx
 
 type Session = {
   recorded: boolean
@@ -161,7 +167,11 @@ export default function App() {
   const [session, setSession] = useState<Session>(EMPTY_SESSION)
   const [fillLabel, setFillLabel] = useState('No book recorded')
   const [notice, setNotice] = useState<string | null>(null)
-  const [txs, setTxs] = useState<TxItem[]>([])
+  const [txs, setTxs] = useState<TxItem[]>(() => loadTxHistory())
+  const [relayerEvents, setRelayerEvents] = useState<RelayerEvent[]>(() => loadRelayerHistory())
+  const [relayerProbe, setRelayerProbe] = useState<RelayerProbe | null>(null)
+  const [relayerChecking, setRelayerChecking] = useState(false)
+  const busy = status === 'loading'
   const [lenderOwner, setLenderOwner] = useState('')
   const [wrapAmount, setWrapAmount] = useState(0)
   const [chainBits, setChainBits] = useState<RiskBits | null>(null)
@@ -183,6 +193,18 @@ export default function App() {
         if (liveDeskReady()) setMode('testnet')
       })
       .catch(() => setConfigReady(true))
+  }, [])
+
+  useEffect(() => {
+    saveTxHistory(txs)
+  }, [txs])
+
+  useEffect(() => {
+    saveRelayerHistory(relayerEvents)
+  }, [relayerEvents])
+
+  useEffect(() => {
+    void checkRelayer()
   }, [])
 
   useEffect(() => {
@@ -243,9 +265,28 @@ export default function App() {
 
   function rememberTx(label: string, hash: string, nextStatus: TxStatus) {
     setTxs((current) => {
+      const existing = current.find((item) => item.hash === hash)
       const without = current.filter((item) => item.hash !== hash)
-      return [{ label, hash, status: nextStatus }, ...without].slice(0, 12)
+      return [{ label, hash, status: nextStatus, at: existing?.at ?? nowStamp() }, ...without].slice(0, 40)
     })
+  }
+
+  function rememberRelayer(action: string, nextStatus: RelayerEvent['status'], detail = '') {
+    setRelayerEvents((current) =>
+      [{ action, status: nextStatus, detail, at: nowStamp() }, ...current].slice(0, 40),
+    )
+  }
+
+  async function checkRelayer() {
+    setRelayerChecking(true)
+    const probe = await probeZamaRelayer()
+    setRelayerProbe(probe)
+    rememberRelayer(
+      'probe relayer',
+      probe.ok ? 'reachable' : 'unreachable',
+      probe.detail,
+    )
+    setRelayerChecking(false)
   }
 
   function applyPublicState(state: PublicBookState, owner: string) {
@@ -285,7 +326,6 @@ export default function App() {
     setError(null)
     setNotice(null)
     setStatus('idle')
-    setTxs([])
     setChainBits(null)
     setInternals(null)
     setPublicBook(null)
@@ -335,6 +375,11 @@ export default function App() {
     setFillLabel((current) =>
       current.startsWith('Simulated') ? current : 'User-entered inventory · local demo, not an attested fill',
     )
+    rememberRelayer(
+      'local demo record',
+      'idle',
+      'Labeled local demo. This path does not call the Zama relayer.',
+    )
     setNotice('Book recorded in the labeled local demo. Permit decrypt to read internals, then request public bits.')
     setStatus('idle')
   }
@@ -349,6 +394,11 @@ export default function App() {
     if (mode === 'demo') {
       await new Promise((resolve) => setTimeout(resolve, 300))
       setSession((current) => ({ ...current, permitted: true }))
+      rememberRelayer(
+        'local demo permit decrypt',
+        'idle',
+        'Labeled local demo. Internals are shown in the clear. No Zama permit was requested.',
+      )
       setNotice('Permit decrypt complete. Owner internals are visible on this desk only.')
       setStatus('idle')
       return
@@ -364,9 +414,9 @@ export default function App() {
       return
     }
     try {
-      const clients = await createZamaSdk(wallet as `0x${string}`)
+      const clients = await createZamaSdk(wallet as `0x${string}`, rememberRelayer)
       const owner = asOwnerAddress(session.owner || wallet)
-      const decrypted = await decryptLiveBook(clients, owner)
+      const decrypted = await decryptLiveBook(clients, owner, rememberRelayer)
       setInternals(decrypted)
       setBook(decrypted)
       setSession((current) => ({ ...current, permitted: true }))
@@ -394,6 +444,11 @@ export default function App() {
         computedAt: stamp,
         bitsAt: stamp,
       }))
+      rememberRelayer(
+        'local demo public bits',
+        'idle',
+        'Labeled local demo. Bits are computed in the clear. No Zama public decrypt ran.',
+      )
       setNotice('Public bits published. A lender can read pass or fail without seeing the book.')
       setStatus('idle')
       return
@@ -409,8 +464,8 @@ export default function App() {
       return
     }
     try {
-      const clients = await createZamaSdk(wallet as `0x${string}`)
-      const published = await publishLiveBits(clients, rememberTx)
+      const clients = await createZamaSdk(wallet as `0x${string}`, rememberRelayer)
+      const published = await publishLiveBits(clients, rememberTx, rememberRelayer)
       const state = await readPublicState(clients.account, clients.publicClient)
       applyPublicState(state, clients.account)
       setChainBits(published)
@@ -519,8 +574,8 @@ export default function App() {
     setStatus('loading')
     setError(null)
     try {
-      const clients = await createZamaSdk(wallet as `0x${string}`)
-      await recordLiveBook(clients, book, session.auditor, rememberTx)
+      const clients = await createZamaSdk(wallet as `0x${string}`, rememberRelayer)
+      await recordLiveBook(clients, book, session.auditor, rememberTx, rememberRelayer)
       const state = await readPublicState(clients.account, clients.publicClient)
       applyPublicState(state, clients.account)
       setSession((current) => ({ ...current, recorded: true, permitted: false, bitsReady: false }))
@@ -570,7 +625,7 @@ export default function App() {
     setStatus('loading')
     setError(null)
     try {
-      const clients = await createZamaSdk(wallet as `0x${string}`)
+      const clients = await createZamaSdk(wallet as `0x${string}`, rememberRelayer)
       const decimals = await usdcDecimals(clients)
       const amount = BigInt(Math.round(wrapAmount * 10 ** decimals))
       if (kind === 'wrap') await wrapCusdc(clients, amount, rememberTx)
@@ -610,6 +665,10 @@ export default function App() {
         <div>
           <p className="eyebrow">Confidential onchain finance · BNB Smart Chain testnet 97</p>
           <h1>Coverbit</h1>
+          <p className="problem-line">
+            Coverbit lets BNB Chain treasuries and market makers prove hedge, leverage, and drawdown
+            limits to a lender without revealing the book.
+          </p>
           <p className="lede">
             A treasury records an encrypted spot book and hedge. A lender asks three questions. The chain
             answers with public bits.
@@ -619,6 +678,8 @@ export default function App() {
             <a href="#solution">Solution</a>
             <a href="#how">How it works</a>
             <a href="#bnb">BNB Chain</a>
+            <a href="#dashboard">Dashboard</a>
+            <a href="#walkthrough">Walkthrough</a>
             <a href="#main">Desk</a>
           </nav>
         </div>
@@ -658,9 +719,9 @@ export default function App() {
         <article className="panel" id="bnb">
           <h2>BNB Chain integration</h2>
           <p>
-            The live path runs on BNB Smart Chain testnet, chain id 97. MetaMask connects and switches
-            chain, CoverbitBook and CoverbitMarkOracle take the encrypted writes, and each hash is shown
-            through confirmation.
+            The live path runs on BNB Smart Chain testnet, chain id 97. MetaMask, Binance Wallet,
+            Coinbase Wallet, or WalletConnect connect and switch chain. CoverbitBook and
+            CoverbitMarkOracle take the encrypted writes, and each hash is shown through confirmation.
           </p>
         </article>
       </section>
@@ -670,13 +731,15 @@ export default function App() {
           ? 'Local demo mode. Fills, inventory, and the mark are simulated or user-entered. This is not a live Zama or BSC deployment.'
           : configured
             ? `Testnet path. CoverbitBook ${deployedBook}. Oracle ${deployedOracle}. Relayer ${ZAMA_TESTNET_RELAYER}.`
-            : 'Testnet path selected, but CoverbitBook and CoverbitMarkOracle addresses are not configured. Live encrypt needs a funded deploy.'}
+            : 'Testnet path selected, but CoverbitBook and CoverbitMarkOracle are not deployed from this workspace. No funded PRIVATE_KEY was available, so no addresses are invented. The desk stays on the labeled local demo until real addresses are configured.'}
       </div>
 
-      <section className="panel status-panel" aria-labelledby="status-heading">
+      <section className="panel status-panel" id="dashboard" aria-labelledby="status-heading">
         <div className="panel-head">
-          <h2 id="status-heading">Onchain status</h2>
-          <p className="quiet">Configured versus local demo, chain, contracts, and the latest transaction.</p>
+          <h2 id="status-heading">Desk dashboard</h2>
+          <p className="quiet">
+            Path, chain, contracts, Zama relayer, and the transaction history kept in this browser.
+          </p>
         </div>
         <dl className="public-list status-list">
           <div>
@@ -702,7 +765,7 @@ export default function App() {
                   {deployedBook}
                 </a>
               ) : (
-                'Not configured'
+                'Not configured · missing deploy address'
               )}
             </dd>
           </div>
@@ -714,8 +777,23 @@ export default function App() {
                   {deployedOracle}
                 </a>
               ) : (
-                'Not configured · local simulated mark'
+                'Not configured · missing deploy address · local simulated mark'
               )}
+            </dd>
+          </div>
+          <div>
+            <dt>Zama relayer</dt>
+            <dd>
+              <a href={ZAMA_TESTNET_RELAYER} target="_blank" rel="noreferrer">
+                {ZAMA_TESTNET_RELAYER}
+              </a>
+              {relayerChecking
+                ? ' · checking'
+                : relayerProbe
+                  ? relayerProbe.ok
+                    ? ` · reachable HTTP ${relayerProbe.status}`
+                    : ' · unreachable'
+                  : ''}
             </dd>
           </div>
           <div>
@@ -734,6 +812,63 @@ export default function App() {
             </dd>
           </div>
         </dl>
+        <div className="dash-actions">
+          <button type="button" className="ghost" onClick={() => void checkRelayer()} disabled={relayerChecking}>
+            {relayerChecking ? 'Checking relayer…' : 'Recheck Zama relayer'}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              setTxs([])
+              setRelayerEvents([])
+            }}
+          >
+            Clear dashboard history
+          </button>
+        </div>
+        <div className="dash-grid">
+          <div>
+            <h3>Transaction history</h3>
+            {txs.length === 0 ? (
+              <p className="quiet">No onchain transactions yet. Live hashes appear here after a wallet signs on chain 97.</p>
+            ) : (
+              <ol className="tx-list" aria-label="Transaction history">
+                {txs.map((item) => (
+                  <li key={`${item.hash}-${item.status}`} className={`tx tx-${item.status}`}>
+                    <span>{item.at}</span>
+                    <span>{item.label}</span>
+                    <span>{item.status}</span>
+                    <a href={explorerTxUrl(item.hash)} target="_blank" rel="noreferrer">
+                      {item.hash}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+          <div>
+            <h3>Zama relayer use</h3>
+            <p className="quiet">
+              Live encrypt, permit decrypt, and public bit decrypt go through {ZAMA_TESTNET_RELAYER}. The
+              labeled local demo does not.
+            </p>
+            {relayerEvents.length === 0 ? (
+              <p className="quiet">No relayer events yet.</p>
+            ) : (
+              <ol className="relayer-list" aria-label="Zama relayer activity">
+                {relayerEvents.map((item, index) => (
+                  <li key={`${item.at}-${item.action}-${index}`} className={`relayer relayer-${item.status}`}>
+                    <span>{item.at}</span>
+                    <span>{item.action}</span>
+                    <span>{item.status}</span>
+                    <span>{item.detail}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </div>
       </section>
 
       <div className="toolbar">
@@ -766,7 +901,11 @@ export default function App() {
         <section className="panel wallet-picker" aria-labelledby="wallet-heading">
           <div className="panel-head">
             <h2 id="wallet-heading">Connect a wallet</h2>
-            <p className="quiet">MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect. Every option switches to chain 97.</p>
+            <p className="quiet">
+              MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect. Every option switches to chain 97.
+              WalletConnect stays off until VITE_WALLETCONNECT_PROJECT_ID or coverbit.config.json
+              walletConnectProjectId is set. No project ID is invented here.
+            </p>
           </div>
           <div className="wallet-options">
             {WALLET_OPTIONS.map((option) => {
@@ -792,8 +931,9 @@ export default function App() {
       ) : null}
 
       {status === 'loading' ? (
-        <p className="notice" role="status">
-          Working…
+        <p className="notice notice-loading" role="status">
+          <span className="spinner" aria-hidden="true" />
+          Working on the desk…
         </p>
       ) : null}
       {error ? (
@@ -806,18 +946,13 @@ export default function App() {
           {notice}
         </p>
       ) : null}
-      {txs.length > 0 ? (
-        <ol className="tx-list" aria-label="Transaction status">
-          {txs.map((item) => (
-            <li key={item.hash} className={`tx tx-${item.status}`}>
-              <span>{item.label}</span>
-              <span>{item.status}</span>
-              <a href={explorerTxUrl(item.hash)} target="_blank" rel="noreferrer">
-                {item.hash}
-              </a>
-            </li>
-          ))}
-        </ol>
+      {txs[0] ? (
+        <p className="notice" role="status">
+          Latest transaction {txs[0].label} · {txs[0].status} ·{' '}
+          <a href={explorerTxUrl(txs[0].hash)} target="_blank" rel="noreferrer">
+            {txs[0].hash}
+          </a>
+        </p>
       ) : null}
       {disconnected ? (
         <p className="notice" role="status">
@@ -841,10 +976,10 @@ export default function App() {
           {view === 'owner' ? (
             <>
               <div className="sample-row">
-                <button type="button" onClick={() => loadSample('healthy')}>
+                <button type="button" onClick={() => loadSample('healthy')} disabled={busy}>
                   Load labeled healthy sample
                 </button>
-                <button type="button" className="ghost" onClick={() => loadSample('breach')}>
+                <button type="button" className="ghost" onClick={() => loadSample('breach')} disabled={busy}>
                   Load labeled breach sample
                 </button>
               </div>
@@ -947,23 +1082,23 @@ export default function App() {
                     onChange={setWrapAmount}
                   />
                   <div className="actions">
-                    <button type="button" className="ghost" onClick={() => wrapOrUnwrap('wrap')}>
+                    <button type="button" className="ghost" onClick={() => wrapOrUnwrap('wrap')} disabled={busy}>
                       Wrap USDCMock
                     </button>
-                    <button type="button" className="ghost" onClick={() => wrapOrUnwrap('unwrap')}>
+                    <button type="button" className="ghost" onClick={() => wrapOrUnwrap('unwrap')} disabled={busy}>
                       Unwrap cUSDCMock
                     </button>
                   </div>
                 </>
               ) : null}
               <div className="actions">
-                <button type="button" onClick={mode === 'demo' ? recordDemo : recordOnchain}>
+                <button type="button" onClick={mode === 'demo' ? recordDemo : recordOnchain} disabled={busy}>
                   {mode === 'demo' ? 'Record encrypted book' : 'Encrypt with Zama SDK'}
                 </button>
-                <button type="button" className="ghost" onClick={permitDecrypt} disabled={!session.recorded}>
+                <button type="button" className="ghost" onClick={permitDecrypt} disabled={!session.recorded || busy}>
                   Permit decrypt
                 </button>
-                <button type="button" className="ghost" onClick={publishBits} disabled={!session.recorded}>
+                <button type="button" className="ghost" onClick={publishBits} disabled={!session.recorded || busy}>
                   Request public bits
                 </button>
               </div>
@@ -984,7 +1119,7 @@ export default function App() {
                     <span className="field-hint">Reads public state and published bits only.</span>
                   </label>
                   <div className="actions">
-                    <button type="button" onClick={queryLender}>
+                    <button type="button" onClick={queryLender} disabled={busy}>
                       Read public book
                     </button>
                   </div>
@@ -1091,6 +1226,26 @@ export default function App() {
           )}
         </section>
       </main>
+
+      <section className="panel walkthrough" id="walkthrough" aria-labelledby="walkthrough-heading">
+        <div className="panel-head">
+          <h2 id="walkthrough-heading">Walkthrough</h2>
+          <p className="quiet">A 1–2 minute desk tour. The labeled local demo is the path this hosted site can run today.</p>
+        </div>
+        <video className="walkthrough-video" controls preload="metadata">
+          <source src="/walkthrough.mp4" type="video/mp4" />
+          Your browser cannot play the walkthrough video. Use the script below.
+        </video>
+        <ol className="walkthrough-script">
+          <li>Read the hero line: Coverbit is for BNB Chain treasuries and market makers proving limits to a lender.</li>
+          <li>Stay on Local demo. Load the labeled healthy sample, record the book, permit decrypt, then request public bits. Expect Pass / Pass / Pass.</li>
+          <li>Switch to Lender view. Size, side, entry, and liquidation stay hidden. Only the three bits remain.</li>
+          <li>Load the labeled breach sample and request bits again. Expect Fail on the broken checks.</li>
+          <li>Open BSC testnet. If CoverbitBook and CoverbitMarkOracle are unset, the desk says the addresses are missing and does not invent them.</li>
+          <li>Connect wallet lists MetaMask, Binance Wallet, Coinbase Wallet, and WalletConnect. WalletConnect needs a real project ID.</li>
+          <li>The dashboard shows transaction history and whether the Zama testnet relayer is reachable. Live encrypt is the path that actually calls that relayer.</li>
+        </ol>
+      </section>
 
       <section className="panel leaks" aria-labelledby="leak-heading">
         <h2 id="leak-heading">Privacy model</h2>
