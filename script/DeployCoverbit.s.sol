@@ -24,5 +24,7 @@ contract DeployCoverbit is Script {
         console.log("marketId");
         console.logBytes32(marketId);
         console.log("simulated mark", initialMark);
+        console.log("Set VITE_COVERBIT_ORACLE and VITE_COVERBIT_BOOK, or fill web/public/coverbit.config.json.");
+        console.log("Do not commit PRIVATE_KEY.");
     }
 }

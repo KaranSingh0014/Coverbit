@@ -105,6 +105,71 @@ h1 {
   color: #ddd4c4;
 }
 
+.jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.jump a,
+.status-list a,
+.tx-list a {
+  color: var(--brass);
+}
+
+.story {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.story h2 {
+  font-size: 24px;
+  margin-bottom: 8px;
+}
+
+.story p {
+  margin: 0;
+  color: #ddd4c4;
+}
+
+.status-panel {
+  margin: 16px 0;
+}
+
+.tx-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.tx {
+  display: grid;
+  grid-template-columns: 160px 110px 1fr;
+  gap: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-raise);
+  padding: 10px 12px;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.tx-confirmed span:nth-child(2) {
+  color: var(--pass);
+}
+
+.tx-failed span:nth-child(2) {
+  color: var(--fail);
+}
+
+.tx-submitted span:nth-child(2) {
+  color: var(--pending);
+}
+
 .top-meta {
   text-align: right;
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
@@ -303,6 +368,8 @@ dd {
   .grid,
   .fields,
   .leak-grid,
+  .story,
+  .tx,
   .public-list div {
     grid-template-columns: 1fr;
     display: grid;

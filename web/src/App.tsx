@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  BSC_TESTNET_CHAIN_ID,
   CUSDC_MOCK,
   MARKET_ID_LABEL,
   USDC_MOCK,
   WRAPPERS_REGISTRY,
   ZAMA_TESTNET_RELAYER,
+  explorerAddressUrl,
+  explorerTxUrl,
 } from './lib/addresses'
+import { loadCoverbitConfig } from './lib/config'
 import {
   SAMPLE_BREACH,
   SAMPLE_HEALTHY,
@@ -24,8 +28,10 @@ import {
   createZamaSdk,
   decryptLiveBook,
   errorMessage,
+  liveDeskReady,
   oracleAddress,
   publishLiveBits,
+  readInjectedChainId,
   readOracleMark,
   readPublicState,
   recordLiveBook,
@@ -35,11 +41,18 @@ import {
   wrapCusdc,
   type DecryptedBook,
   type PublicBookState,
+  type TxStatus,
 } from './lib/zama'
 
 type View = 'owner' | 'lender'
 type Mode = 'demo' | 'testnet'
 type Status = 'idle' | 'loading' | 'error'
+
+type TxItem = {
+  label: string
+  hash: string
+  status: TxStatus
+}
 
 type Session = {
   recorded: boolean
@@ -122,19 +135,22 @@ function Bit({ label, pass, pending }: { label: string; pass: boolean; pending: 
 }
 
 export default function App() {
-  const deployedBook = bookAddress()
-  const deployedOracle = oracleAddress()
+  const [configReady, setConfigReady] = useState(false)
+  const deployedBook = configReady ? bookAddress() : null
+  const deployedOracle = configReady ? oracleAddress() : null
+  const configured = Boolean(deployedBook && deployedOracle)
   const [mode, setMode] = useState<Mode>('demo')
   const [view, setView] = useState<View>('owner')
   const [status, setStatus] = useState<Status>('idle')
   const [error, setError] = useState<string | null>(null)
   const [wallet, setWallet] = useState<string | null>(null)
+  const [chainId, setChainId] = useState<number | null>(null)
   const [mark, setMark] = useState(600)
   const [book, setBook] = useState<BookInput>(EMPTY_BOOK)
   const [session, setSession] = useState<Session>(EMPTY_SESSION)
   const [fillLabel, setFillLabel] = useState('No book recorded')
   const [notice, setNotice] = useState<string | null>(null)
-  const [txHashes, setTxHashes] = useState<string[]>([])
+  const [txs, setTxs] = useState<TxItem[]>([])
   const [lenderOwner, setLenderOwner] = useState('')
   const [wrapAmount, setWrapAmount] = useState(0)
   const [chainBits, setChainBits] = useState<RiskBits | null>(null)
@@ -150,14 +166,48 @@ export default function App() {
   const bits: RiskBits | null = mode === 'testnet' ? chainBits : snapshot
 
   useEffect(() => {
+    loadCoverbitConfig()
+      .then(() => {
+        setConfigReady(true)
+        if (liveDeskReady()) setMode('testnet')
+      })
+      .catch(() => setConfigReady(true))
+  }, [])
+
+  useEffect(() => {
+    if (!window.ethereum?.on) return
+    const onAccounts = (...args: unknown[]) => {
+      const accounts = args[0] as string[] | undefined
+      const next = accounts?.[0] ?? null
+      setWallet(next)
+      if (next) setSession((current) => ({ ...current, owner: next }))
+    }
+    const onChain = (...args: unknown[]) => {
+      const value = args[0]
+      const parsed = typeof value === 'string' ? Number.parseInt(value, 16) : Number(value)
+      setChainId(Number.isFinite(parsed) ? parsed : null)
+    }
+    window.ethereum.on('accountsChanged', onAccounts)
+    window.ethereum.on('chainChanged', onChain)
+    readInjectedChainId().then(setChainId).catch(() => setChainId(null))
+    return () => {
+      window.ethereum?.removeListener?.('accountsChanged', onAccounts)
+      window.ethereum?.removeListener?.('chainChanged', onChain)
+    }
+  }, [])
+
+  useEffect(() => {
     if (mode !== 'testnet' || !deployedOracle) return
     readOracleMark()
       .then((next) => setMark(next))
       .catch((cause) => setError(errorMessage(cause, 'Could not read the public mark.')))
   }, [mode, deployedOracle])
 
-  function rememberHash(label: string, hash: string) {
-    setTxHashes((current) => [`${label} ${hash}`, ...current].slice(0, 12))
+  function rememberTx(label: string, hash: string, nextStatus: TxStatus) {
+    setTxs((current) => {
+      const without = current.filter((item) => item.hash !== hash)
+      return [{ label, hash, status: nextStatus }, ...without].slice(0, 12)
+    })
   }
 
   function applyPublicState(state: PublicBookState, owner: string) {
@@ -197,7 +247,7 @@ export default function App() {
     setError(null)
     setNotice(null)
     setStatus('idle')
-    setTxHashes([])
+    setTxs([])
     setChainBits(null)
     setInternals(null)
     setPublicBook(null)
@@ -322,7 +372,7 @@ export default function App() {
     }
     try {
       const clients = await createZamaSdk(wallet as `0x${string}`)
-      const published = await publishLiveBits(clients, rememberHash)
+      const published = await publishLiveBits(clients, rememberTx)
       const state = await readPublicState(clients.account, clients.publicClient)
       applyPublicState(state, clients.account)
       setChainBits(published)
@@ -340,8 +390,10 @@ export default function App() {
     try {
       const account = await connectWallet()
       setWallet(account)
+      setChainId(BSC_TESTNET_CHAIN_ID)
       setSession((current) => ({ ...current, owner: account }))
       setLenderOwner((current) => current || account)
+      setNotice(`Wallet connected on BNB Smart Chain testnet (chain ${BSC_TESTNET_CHAIN_ID}).`)
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
@@ -364,7 +416,7 @@ export default function App() {
     setError(null)
     try {
       const clients = await createZamaSdk(wallet as `0x${string}`)
-      await recordLiveBook(clients, book, session.auditor, rememberHash)
+      await recordLiveBook(clients, book, session.auditor, rememberTx)
       const state = await readPublicState(clients.account, clients.publicClient)
       applyPublicState(state, clients.account)
       setSession((current) => ({ ...current, recorded: true, permitted: false, bitsReady: false }))
@@ -417,8 +469,8 @@ export default function App() {
       const clients = await createZamaSdk(wallet as `0x${string}`)
       const decimals = await usdcDecimals(clients)
       const amount = BigInt(Math.round(wrapAmount * 10 ** decimals))
-      const hash = kind === 'wrap' ? await wrapCusdc(clients, amount) : await unwrapCusdc(clients, amount)
-      rememberHash(kind === 'wrap' ? 'wrap USDCMock' : 'unwrap cUSDCMock', hash)
+      if (kind === 'wrap') await wrapCusdc(clients, amount, rememberTx)
+      else await unwrapCusdc(clients, amount, rememberTx)
       setNotice(
         kind === 'wrap'
           ? `Wrapped ${wrapAmount} USDCMock into cUSDCMock. The wrap amount is a public leak. Book collateral stays a self-reported encrypted input.`
@@ -432,9 +484,18 @@ export default function App() {
   }
 
   const disconnected = mode === 'testnet' && !wallet
+  const wrongChain = mode === 'testnet' && wallet !== null && chainId !== null && chainId !== BSC_TESTNET_CHAIN_ID
   const empty = !session.recorded
   const bitsPending = !session.bitsReady
   const shownInternals = internals ?? book
+  const latestTx = txs[0] ?? null
+  const pathLabel = !configReady
+    ? 'Loading address config'
+    : mode === 'demo'
+      ? 'Labeled local demo'
+      : configured
+        ? 'Configured BSC testnet'
+        : 'Testnet selected, addresses missing'
 
   return (
     <div className="desk">
@@ -443,12 +504,19 @@ export default function App() {
       </a>
       <header className="top">
         <div>
-          <p className="eyebrow">Confidential onchain finance · BSC testnet 97</p>
+          <p className="eyebrow">Confidential onchain finance · BNB Smart Chain testnet 97</p>
           <h1>Coverbit</h1>
           <p className="lede">
             A treasury records an encrypted spot book and hedge. A lender asks three questions. The chain
             answers with public bits.
           </p>
+          <nav className="jump" aria-label="Hackathon sections">
+            <a href="#problem">Problem</a>
+            <a href="#solution">Solution</a>
+            <a href="#how">How it works</a>
+            <a href="#bnb">BNB Chain</a>
+            <a href="#main">Desk</a>
+          </nav>
         </div>
         <div className="top-meta">
           <p>
@@ -461,13 +529,108 @@ export default function App() {
         </div>
       </header>
 
+      <section className="story" aria-label="Hackathon brief">
+        <article className="panel" id="problem">
+          <h2>Problem</h2>
+          <p>
+            A lender or allocator needs to know a treasury hedge is inside agreed limits. Publishing size,
+            side, and liquidation price gets the book copied and hunted.
+          </p>
+        </article>
+        <article className="panel" id="solution">
+          <h2>Solution</h2>
+          <p>
+            Coverbit keeps inventory, hedge, collateral, entry, and limits encrypted with Zama FHE. The
+            lender sees three public bits: hedge ratio, leverage, and drawdown.
+          </p>
+        </article>
+        <article className="panel" id="how">
+          <h2>How it works</h2>
+          <p>
+            The owner encrypts the book, CoverbitBook computes risk against a public mark, and only the
+            three bits are published after a KMS proof. Failed checks do not revert on secret values.
+          </p>
+        </article>
+        <article className="panel" id="bnb">
+          <h2>BNB Chain integration</h2>
+          <p>
+            The live path runs on BNB Smart Chain testnet, chain id 97. MetaMask connects and switches
+            chain, CoverbitBook and CoverbitMarkOracle take the encrypted writes, and each hash is shown
+            through confirmation.
+          </p>
+        </article>
+      </section>
+
       <div className="banner" role="status">
         {mode === 'demo'
           ? 'Local demo mode. Fills, inventory, and the mark are simulated or user-entered. This is not a live Zama or BSC deployment.'
-          : deployedBook
-            ? `Testnet path. CoverbitBook ${deployedBook}. Relayer ${ZAMA_TESTNET_RELAYER}.`
-            : 'Testnet path selected, but no CoverbitBook deployment is configured. Live encrypt needs a funded deploy.'}
+          : configured
+            ? `Testnet path. CoverbitBook ${deployedBook}. Oracle ${deployedOracle}. Relayer ${ZAMA_TESTNET_RELAYER}.`
+            : 'Testnet path selected, but CoverbitBook and CoverbitMarkOracle addresses are not configured. Live encrypt needs a funded deploy.'}
       </div>
+
+      <section className="panel status-panel" aria-labelledby="status-heading">
+        <div className="panel-head">
+          <h2 id="status-heading">Onchain status</h2>
+          <p className="quiet">Configured versus local demo, chain, contracts, and the latest transaction.</p>
+        </div>
+        <dl className="public-list status-list">
+          <div>
+            <dt>Path</dt>
+            <dd>{pathLabel}</dd>
+          </div>
+          <div>
+            <dt>Chain</dt>
+            <dd>
+              Target {BSC_TESTNET_CHAIN_ID}
+              {chainId !== null ? ` · wallet ${chainId}` : ' · wallet not connected'}
+            </dd>
+          </div>
+          <div>
+            <dt>Wallet</dt>
+            <dd>{wallet ?? 'Disconnected'}</dd>
+          </div>
+          <div>
+            <dt>CoverbitBook</dt>
+            <dd>
+              {deployedBook ? (
+                <a href={explorerAddressUrl(deployedBook)} target="_blank" rel="noreferrer">
+                  {deployedBook}
+                </a>
+              ) : (
+                'Not configured'
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Mark oracle</dt>
+            <dd>
+              {deployedOracle ? (
+                <a href={explorerAddressUrl(deployedOracle)} target="_blank" rel="noreferrer">
+                  {deployedOracle}
+                </a>
+              ) : (
+                'Not configured · local simulated mark'
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Latest tx</dt>
+            <dd>
+              {latestTx ? (
+                <>
+                  {latestTx.label} · {latestTx.status} ·{' '}
+                  <a href={explorerTxUrl(latestTx.hash)} target="_blank" rel="noreferrer">
+                    {latestTx.hash}
+                  </a>
+                </>
+              ) : (
+                'No transaction yet'
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
 
       <div className="toolbar">
         <div className="seg" role="tablist" aria-label="Desk mode">
@@ -487,7 +650,11 @@ export default function App() {
           </button>
         </div>
         <button type="button" className="ghost" onClick={connect}>
-          {wallet ? `Wallet ${wallet.slice(0, 6)}…${wallet.slice(-4)}` : 'Connect wallet'}
+          {wallet
+            ? wrongChain
+              ? 'Switch to BSC testnet'
+              : `Wallet ${wallet.slice(0, 6)}…${wallet.slice(-4)}`
+            : 'Connect MetaMask'}
         </button>
       </div>
 
@@ -506,14 +673,28 @@ export default function App() {
           {notice}
         </p>
       ) : null}
-      {txHashes.length > 0 ? (
-        <p className="notice" role="status">
-          Transactions: {txHashes.join(' · ')}
-        </p>
+      {txs.length > 0 ? (
+        <ol className="tx-list" aria-label="Transaction status">
+          {txs.map((item) => (
+            <li key={item.hash} className={`tx tx-${item.status}`}>
+              <span>{item.label}</span>
+              <span>{item.status}</span>
+              <a href={explorerTxUrl(item.hash)} target="_blank" rel="noreferrer">
+                {item.hash}
+              </a>
+            </li>
+          ))}
+        </ol>
       ) : null}
       {disconnected ? (
         <p className="notice" role="status">
-          Wallet disconnected. Connect on chain 97, or switch back to the labeled local demo.
+          Wallet disconnected. Connect MetaMask on chain 97, or switch back to the labeled local demo.
+        </p>
+      ) : null}
+      {wrongChain ? (
+        <p className="notice notice-error" role="alert">
+          Wallet is on chain {chainId}. Switch to BNB Smart Chain testnet (chain id 97) before a live
+          contract call.
         </p>
       ) : null}
 

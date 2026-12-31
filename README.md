@@ -39,7 +39,7 @@ Checked against [Zama testnet apps and tokens](https://docs.zama.org/protocol/ad
 | Relayer | `https://relayer.testnet.zama.org` |
 | ACL | `0x9Adac873Ae2f737AF011f0778305Cff0B220ac36` |
 
-Coverbit itself is not deployed: no funded `PRIVATE_KEY` was available on the build VM. The public Vercel desk at https://coverbit.vercel.app stays on the labeled local demo until addresses are configured.
+Coverbit itself is not deployed: no funded `PRIVATE_KEY` was available on the build VM. The public Vercel desk at https://coverbit.vercel.app stays on the labeled local demo until addresses are configured. Do not invent addresses.
 
 ## Live flow
 
@@ -164,12 +164,25 @@ Covered cases:
 
 ### Testnet deploy
 
+A live onchain action needs a funded BSC testnet key, tBNB, and the two Coverbit addresses. Never commit or paste the private key.
+
+1. Fund a BSC testnet account with tBNB from a public faucet.
+2. Export the key only in the local shell:
+
 ```bash
 export PRIVATE_KEY=0x...
+export COVERBIT_INITIAL_MARK=600
 forge script script/DeployCoverbit.s.sol --rpc-url https://bsc-testnet-rpc.publicnode.com --broadcast
 ```
 
-Then set `VITE_COVERBIT_BOOK` and `VITE_COVERBIT_ORACLE` in `web/.env`. Do not commit the key.
+3. Copy the printed `CoverbitBook` and `CoverbitMarkOracle` addresses into either:
+   - `web/.env` as `VITE_COVERBIT_BOOK` and `VITE_COVERBIT_ORACLE`, or
+   - `web/public/coverbit.config.json` as `book` and `oracle`
+4. Rebuild the frontend. Vite inlines `VITE_` values at build time. The JSON file is read at runtime, so a static host can pick up addresses without inventing them.
+5. For Vercel, set the same `VITE_COVERBIT_BOOK` and `VITE_COVERBIT_ORACLE` project variables, or ship the filled `coverbit.config.json`.
+6. Open the desk, connect MetaMask, allow the switch or add of chain 97, then encrypt a book.
+
+Until those addresses exist, leave `book` and `oracle` empty. The desk stays on the labeled local demo.
 
 ## Frontend views
 

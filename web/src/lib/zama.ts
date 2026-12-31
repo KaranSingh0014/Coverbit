@@ -14,7 +14,13 @@ import { ZamaSDK } from '@zama-fhe/sdk'
 import { createConfig } from '@zama-fhe/sdk/viem'
 import { web } from '@zama-fhe/sdk/web'
 import { bscTestnet } from '@zama-fhe/sdk/chains'
-import { BSC_TESTNET_RPC, CUSDC_MOCK } from './addresses'
+import {
+  BSC_TESTNET_ADD_CHAIN,
+  BSC_TESTNET_CHAIN_ID,
+  BSC_TESTNET_RPC,
+  CUSDC_MOCK,
+} from './addresses'
+import { parseAddress, runtimeConfig } from './config'
 import CoverbitBookAbi from '../abi/CoverbitBook.json'
 import CoverbitMarkOracleAbi from '../abi/CoverbitMarkOracle.json'
 import type { BookInput, HedgeSide, RiskBits } from './risk'
@@ -49,18 +55,23 @@ export type LiveClients = {
   account: Address
 }
 
+export type TxStatus = 'submitted' | 'confirmed' | 'failed'
+export type TxHandler = (label: string, hash: Hex, status: TxStatus) => void
+
 function rpcUrl() {
-  return import.meta.env.VITE_BSC_RPC || BSC_TESTNET_RPC
+  return import.meta.env.VITE_BSC_RPC || runtimeConfig().rpc || BSC_TESTNET_RPC
 }
 
 export function bookAddress(): Address | null {
-  const value = import.meta.env.VITE_COVERBIT_BOOK
-  return value && value.startsWith('0x') ? (value as Address) : null
+  return parseAddress(import.meta.env.VITE_COVERBIT_BOOK) ?? parseAddress(runtimeConfig().book)
 }
 
 export function oracleAddress(): Address | null {
-  const value = import.meta.env.VITE_COVERBIT_ORACLE
-  return value && value.startsWith('0x') ? (value as Address) : null
+  return parseAddress(import.meta.env.VITE_COVERBIT_ORACLE) ?? parseAddress(runtimeConfig().oracle)
+}
+
+export function liveDeskReady(): boolean {
+  return Boolean(bookAddress() && oracleAddress())
 }
 
 export function publicClient(): PublicClient {
@@ -88,28 +99,62 @@ export function stampFromChain(seconds: bigint | number): string | null {
   return new Date(value * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 }
 
-export async function connectWallet(): Promise<Address> {
+function walletErrorCode(cause: unknown): number | null {
+  if (cause && typeof cause === 'object' && 'code' in cause) {
+    const code = (cause as { code?: unknown }).code
+    return typeof code === 'number' ? code : null
+  }
+  return null
+}
+
+export async function readInjectedChainId(): Promise<number | null> {
+  if (!window.ethereum) return null
+  const chainId = (await window.ethereum.request({ method: 'eth_chainId' })) as string
+  const parsed = Number.parseInt(chainId, 16)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+export async function ensureBscTestnet(): Promise<number> {
   if (!window.ethereum) {
     throw new Error('No injected wallet found. Use the labeled local demo path, or install a wallet for BSC testnet.')
   }
-  const accounts = (await window.ethereum.request({ method: 'eth_requestAccounts' })) as string[]
-  if (!accounts[0]) throw new Error('Wallet returned no account.')
-  const chainId = (await window.ethereum.request({ method: 'eth_chainId' })) as string
-  if (Number.parseInt(chainId, 16) !== 97) {
-    try {
+  const current = await readInjectedChainId()
+  if (current === BSC_TESTNET_CHAIN_ID) return current
+  try {
+    await window.ethereum.request({
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: BSC_TESTNET_ADD_CHAIN.chainId }],
+    })
+  } catch (cause) {
+    if (walletErrorCode(cause) === 4902) {
       await window.ethereum.request({
-        method: 'wallet_switchEthereumChain',
-        params: [{ chainId: '0x61' }],
+        method: 'wallet_addEthereumChain',
+        params: [BSC_TESTNET_ADD_CHAIN],
       })
-    } catch {
-      throw new Error('Switch the wallet to BSC testnet (chain id 97).')
+    } else {
+      throw new Error('Switch MetaMask to BNB Smart Chain testnet (chain id 97).')
     }
   }
+  const after = await readInjectedChainId()
+  if (after !== BSC_TESTNET_CHAIN_ID) {
+    throw new Error('Wallet is not on BNB Smart Chain testnet (chain id 97).')
+  }
+  return after
+}
+
+export async function connectWallet(): Promise<Address> {
+  if (!window.ethereum) {
+    throw new Error('No injected wallet found. Use the labeled local demo path, or install MetaMask for BSC testnet.')
+  }
+  const accounts = (await window.ethereum.request({ method: 'eth_requestAccounts' })) as string[]
+  if (!accounts[0]) throw new Error('Wallet returned no account.')
+  await ensureBscTestnet()
   return accounts[0] as Address
 }
 
 export async function createZamaSdk(account: Address): Promise<LiveClients> {
   if (!window.ethereum) throw new Error('Wallet disconnected.')
+  await ensureBscTestnet()
   const client = publicClient()
   const walletClient = createWalletClient({
     account,
@@ -190,13 +235,14 @@ export async function readOracleMark(client = publicClient()): Promise<number> {
 async function waitTx(client: PublicClient, hash: Hex) {
   const receipt = await client.waitForTransactionReceipt({ hash })
   if (receipt.status !== 'success') throw new Error(`Transaction reverted: ${hash}`)
-  return hash
+  return receipt
 }
 
 async function writeBook(
   clients: LiveClients,
   functionName: string,
   args: readonly unknown[],
+  onTx?: TxHandler,
 ): Promise<Hex> {
   const book = bookAddress()
   if (!book) throw new Error('No CoverbitBook address is configured.')
@@ -208,7 +254,32 @@ async function writeBook(
     functionName,
     args,
   } as never)
-  return waitTx(clients.publicClient, hash)
+  onTx?.(functionName, hash, 'submitted')
+  try {
+    await waitTx(clients.publicClient, hash)
+    onTx?.(functionName, hash, 'confirmed')
+    return hash
+  } catch (cause) {
+    onTx?.(functionName, hash, 'failed')
+    throw cause
+  }
+}
+
+async function confirmExternalTx(
+  clients: LiveClients,
+  label: string,
+  hash: Hex,
+  onTx?: TxHandler,
+): Promise<Hex> {
+  onTx?.(label, hash, 'submitted')
+  try {
+    await waitTx(clients.publicClient, hash)
+    onTx?.(label, hash, 'confirmed')
+    return hash
+  } catch (cause) {
+    onTx?.(label, hash, 'failed')
+    throw cause
+  }
 }
 
 function asUint(value: number, label: string): bigint {
@@ -220,7 +291,7 @@ export async function recordLiveBook(
   clients: LiveClients,
   book: BookInput,
   auditor: string,
-  onHash: (label: string, hash: Hex) => void,
+  onTx: TxHandler,
 ): Promise<void> {
   const deployed = bookAddress()
   if (!deployed) throw new Error('No CoverbitBook address is configured. Stay on the labeled local demo path.')
@@ -232,8 +303,7 @@ export async function recordLiveBook(
     args: [clients.account],
   })
   if (!open) {
-    const hash = await writeBook(clients, 'openBook', [])
-    onHash('openBook', hash)
+    await writeBook(clients, 'openBook', [], onTx)
   }
 
   const inventory = await encryptBookField(
@@ -243,7 +313,7 @@ export async function recordLiveBook(
     asUint(book.inventory, 'Inventory'),
     'euint64',
   )
-  onHash('setInventory', await writeBook(clients, 'setInventory', [inventory.handle, inventory.proof]))
+  await writeBook(clients, 'setInventory', [inventory.handle, inventory.proof], onTx)
 
   const hedgeSize = await encryptBookField(
     clients.sdk,
@@ -259,10 +329,7 @@ export async function recordLiveBook(
     asUint(book.hedgeSide, 'Hedge side'),
     'euint8',
   )
-  onHash(
-    'setHedge',
-    await writeBook(clients, 'setHedge', [hedgeSize.handle, hedgeSize.proof, hedgeSide.handle, hedgeSide.proof]),
-  )
+  await writeBook(clients, 'setHedge', [hedgeSize.handle, hedgeSize.proof, hedgeSide.handle, hedgeSide.proof], onTx)
 
   const collateral = await encryptBookField(
     clients.sdk,
@@ -271,7 +338,7 @@ export async function recordLiveBook(
     asUint(book.collateral, 'Collateral'),
     'euint64',
   )
-  onHash('setCollateral', await writeBook(clients, 'setCollateral', [collateral.handle, collateral.proof]))
+  await writeBook(clients, 'setCollateral', [collateral.handle, collateral.proof], onTx)
 
   const entry = await encryptBookField(
     clients.sdk,
@@ -280,7 +347,7 @@ export async function recordLiveBook(
     asUint(book.entryPrice, 'Entry price'),
     'euint64',
   )
-  onHash('setEntryPrice', await writeBook(clients, 'setEntryPrice', [entry.handle, entry.proof]))
+  await writeBook(clients, 'setEntryPrice', [entry.handle, entry.proof], onTx)
 
   const minBand = await encryptBookField(
     clients.sdk,
@@ -296,10 +363,7 @@ export async function recordLiveBook(
     asUint(book.hedgeMaxBps, 'Hedge band max'),
     'euint64',
   )
-  onHash(
-    'setHedgeBand',
-    await writeBook(clients, 'setHedgeBand', [minBand.handle, minBand.proof, maxBand.handle, maxBand.proof]),
-  )
+  await writeBook(clients, 'setHedgeBand', [minBand.handle, minBand.proof, maxBand.handle, maxBand.proof], onTx)
 
   const leverageCap = await encryptBookField(
     clients.sdk,
@@ -308,7 +372,7 @@ export async function recordLiveBook(
     asUint(book.leverageCap, 'Leverage cap'),
     'euint64',
   )
-  onHash('setLeverageCap', await writeBook(clients, 'setLeverageCap', [leverageCap.handle, leverageCap.proof]))
+  await writeBook(clients, 'setLeverageCap', [leverageCap.handle, leverageCap.proof], onTx)
 
   const drawdownCap = await encryptBookField(
     clients.sdk,
@@ -317,12 +381,12 @@ export async function recordLiveBook(
     asUint(book.drawdownCapBps, 'Drawdown cap'),
     'euint64',
   )
-  onHash('setDrawdownCap', await writeBook(clients, 'setDrawdownCap', [drawdownCap.handle, drawdownCap.proof]))
+  await writeBook(clients, 'setDrawdownCap', [drawdownCap.handle, drawdownCap.proof], onTx)
 
   const auditorValue = auditor.trim()
   if (auditorValue) {
     const auditorAddress = asOwnerAddress(auditorValue)
-    onHash('setAuditor', await writeBook(clients, 'setAuditor', [auditorAddress]))
+    await writeBook(clients, 'setAuditor', [auditorAddress], onTx)
   }
 }
 
@@ -388,16 +452,16 @@ function asClearBool(value: unknown): boolean {
 
 export async function publishLiveBits(
   clients: LiveClients,
-  onHash: (label: string, hash: Hex) => void,
+  onTx: TxHandler,
 ): Promise<RiskBits> {
   const deployed = bookAddress()
   if (!deployed) throw new Error('No CoverbitBook address is configured.')
 
-  onHash('computeRisk', await writeBook(clients, 'computeRisk', [clients.account]))
+  await writeBook(clients, 'computeRisk', [clients.account], onTx)
 
   const state = await readPublicState(clients.account, clients.publicClient)
   if (!state.bitsRequested) {
-    onHash('requestBits', await writeBook(clients, 'requestBits', []))
+    await writeBook(clients, 'requestBits', [], onTx)
   }
 
   const handles = (await clients.publicClient.readContract({
@@ -412,9 +476,11 @@ export async function publishLiveBits(
   const leveragePass = asClearBool(decrypted.clearValues[handles[1]])
   const drawdownPass = asClearBool(decrypted.clearValues[handles[2]])
 
-  onHash(
+  await writeBook(
+    clients,
     'publishBits',
-    await writeBook(clients, 'publishBits', [hedgePass, leveragePass, drawdownPass, decrypted.decryptionProof]),
+    [hedgePass, leveragePass, drawdownPass, decrypted.decryptionProof],
+    onTx,
   )
 
   return { hedgePass, leveragePass, drawdownPass }
@@ -423,21 +489,23 @@ export async function publishLiveBits(
 export async function wrapCusdc(
   clients: LiveClients,
   amount: bigint,
+  onTx?: TxHandler,
 ): Promise<Hex> {
   if (amount <= 0n) throw new Error('Wrap amount must be greater than zero.')
   const wrapped = clients.sdk.createWrappedToken(CUSDC_MOCK)
   const result = await wrapped.shield(amount)
-  return result.txHash
+  return confirmExternalTx(clients, 'wrap USDCMock', result.txHash as Hex, onTx)
 }
 
 export async function unwrapCusdc(
   clients: LiveClients,
   amount: bigint,
+  onTx?: TxHandler,
 ): Promise<Hex> {
   if (amount <= 0n) throw new Error('Unwrap amount must be greater than zero.')
   const wrapped = clients.sdk.createWrappedToken(CUSDC_MOCK)
   const result = await wrapped.unshield(amount)
-  return result.txHash
+  return confirmExternalTx(clients, 'unwrap cUSDCMock', result.txHash as Hex, onTx)
 }
 
 export async function usdcDecimals(clients: LiveClients): Promise<number> {
