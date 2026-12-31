@@ -53,13 +53,27 @@ Owner browser
   ├─ Wallet: MetaMask / Binance Wallet / Coinbase Wallet / WalletConnect
   ├─ Zama SDK ──► https://relayer.testnet.zama.org
   │                 encrypt inputs, permit decrypt, public decrypt bits
+  │                 BSC testnet relayer needs no API key
   └─ CoverbitBook on BSC testnet chain 97
-        ├─ stores FHE handles, ACL to owner
+        ├─ stores FHE handles, ACL to owner and optional auditor
         ├─ CoverbitMarkOracle posts labeled public mark
         ├─ computeRisk: FHE compares/selects, no secret reverts
         └─ requestBits + publishBits (FHE.checkSignatures)
               └─ Lender reads three public bits
 ```
+
+Sequence:
+
+1. Owner connects a wallet and switches to chain 97.
+2. SDK encrypts each book field against CoverbitBook and the owner address.
+3. CoverbitBook stores handles. A book update clears stale public bits.
+4. Keeper-posted mark stays public. Inventory and hedge stay encrypted.
+5. `computeRisk` writes encrypted pass/fail bits.
+6. `requestBits` marks the three handles publicly decryptable.
+7. Relayer returns clear bits plus a KMS proof. `publishBits` verifies `FHE.checkSignatures`.
+8. Lender reads public state only.
+
+Trust boundary: Zama KMS and coprocessors process ciphertexts. Coverbit does not hide the book from those protocol parties.
 
 ```mermaid
 flowchart LR
@@ -128,6 +142,30 @@ Coverbit does **not** hide the book from Zama protocol parties. That is a trust 
 - CoverbitBook and CoverbitMarkOracle are not deployed from this workspace
 - WalletConnect on production needs `VITE_WALLETCONNECT_PROJECT_ID`
 - HCU cost of `computeRisk` should be rechecked on live BSC testnet after deploy
+- The current frontend SDK preset is `bscTestnet` only
+
+## What a live testnet deploy still needs
+
+Do not invent addresses. A live Coverbit deploy needs all of the following:
+
+1. A funded BSC testnet `PRIVATE_KEY`, exported only in the local shell. Never commit it. Never paste it into the frontend.
+2. tBNB on that account for gas.
+3. `forge script script/DeployCoverbit.s.sol --rpc-url https://bsc-testnet-rpc.publicnode.com --broadcast`
+4. Explorer verification of the printed CoverbitBook and CoverbitMarkOracle addresses on https://testnet.bscscan.com
+5. Those verified addresses in `web/.env`, `web/public/coverbit.config.json`, or Vercel
+
+Until step 5, the hosted desk stays on the labeled local demo.
+
+## Mainnet readiness path
+
+The hackathon target is BSC testnet chain 97. Mainnet is a later path.
+
+- Zama documents BSC mainnet chain 56 and FHE contracts, including ACL `0xf54F39596A0CADd7b6f3611053e710CC334f5bc9`. Those are protocol addresses, not Coverbit deploys. Source: [Zama mainnet core contracts](https://docs.zama.org/protocol/addresses/mainnet/core).
+- This app's SDK preset is `bscTestnet`. `@zama-fhe/sdk` 3.10 in this repo does not export a BSC mainnet chain preset.
+- Mainnet relayer: `https://relayer.mainnet.zama.org`. Mainnet relayer calls use auth. Do not put a relayer secret in a `VITE_` variable.
+- After a verified testnet deploy: replace mock wrappers, replace the labeled test oracle, stop treating inventory as self-reported, recheck HCU, add a real WalletConnect project ID, and keep the deployer key off the frontend.
+
+Coverbit is not deployed on BSC mainnet.
 
 ## Setup
 
@@ -144,6 +182,8 @@ cp .env.example .env
 npm install
 npm run dev
 ```
+
+CI runs `forge soldeer install`, Foundry tests, `npm ci`, frontend lint, and `npm run build`.
 
 Open the local URL Vite prints. The desk starts in labeled local demo mode.
 

@@ -57,6 +57,7 @@ import {
   type PublicBookState,
   type TxStatus,
 } from './lib/zama'
+import { friendlyError } from './lib/errors'
 
 type View = 'owner' | 'lender'
 type Mode = 'demo' | 'testnet'
@@ -100,6 +101,17 @@ const EMPTY_SESSION: Session = {
 
 function nowLabel() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
+}
+
+function bookInputError(book: BookInput, mark: number): string | null {
+  if (book.inventory <= 0) return 'Spot inventory must be greater than zero.'
+  if (book.hedgeSize < 0 || book.collateral < 0 || book.entryPrice < 0) {
+    return 'Hedge, collateral, and entry must be usable non-negative numbers.'
+  }
+  if (book.hedgeMinBps > book.hedgeMaxBps) return 'Hedge band min cannot exceed hedge band max.'
+  if (book.leverageCap <= 0) return 'Leverage cap must be greater than zero.'
+  if (mark <= 0) return 'Public mark must be greater than zero.'
+  return null
 }
 
 function Field({
@@ -357,9 +369,10 @@ export default function App() {
     setStatus('loading')
     setError(null)
     await new Promise((resolve) => setTimeout(resolve, 350))
-    if (book.inventory < 0 || book.hedgeSize < 0 || book.collateral < 0 || mark <= 0) {
+    const invalid = bookInputError(book, mark)
+    if (invalid) {
       setStatus('error')
-      setError('Inventory, hedge, collateral, and the public mark must be usable numbers.')
+      setError(invalid)
       return
     }
     setSession((current) => ({
@@ -413,6 +426,11 @@ export default function App() {
       setError('Connect a wallet on BSC testnet before a permit decrypt.')
       return
     }
+    if (chainId !== null && chainId !== BSC_TESTNET_CHAIN_ID) {
+      setStatus('error')
+      setError('Switch the wallet to BNB Smart Chain testnet (chain id 97) before a permit decrypt.')
+      return
+    }
     try {
       const clients = await createZamaSdk(wallet as `0x${string}`, rememberRelayer)
       const owner = asOwnerAddress(session.owner || wallet)
@@ -424,7 +442,7 @@ export default function App() {
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(errorMessage(cause, 'Permit decrypt failed.'))
+      setError(friendlyError(cause, 'Permit decrypt failed.'))
     }
   }
 
@@ -463,6 +481,11 @@ export default function App() {
       setError('Connect a wallet on BSC testnet before requesting public bits.')
       return
     }
+    if (chainId !== null && chainId !== BSC_TESTNET_CHAIN_ID) {
+      setStatus('error')
+      setError('Switch the wallet to BNB Smart Chain testnet (chain id 97) before requesting public bits.')
+      return
+    }
     try {
       const clients = await createZamaSdk(wallet as `0x${string}`, rememberRelayer)
       const published = await publishLiveBits(clients, rememberTx, rememberRelayer)
@@ -473,7 +496,7 @@ export default function App() {
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(errorMessage(cause, 'Public bit publication failed.'))
+      setError(friendlyError(cause, 'Public bit publication failed.'))
     }
   }
 
@@ -489,7 +512,7 @@ export default function App() {
         setStatus('idle')
       } catch (cause) {
         setStatus('error')
-        setError(cause instanceof Error ? cause.message : 'Chain switch failed.')
+        setError(friendlyError(cause, 'Chain switch failed.'))
       }
       return
     }
@@ -506,7 +529,7 @@ export default function App() {
         setStatus('idle')
       } catch (cause) {
         setStatus('error')
-        setError(cause instanceof Error ? cause.message : 'Wallet disconnect failed.')
+        setError(friendlyError(cause, 'Wallet disconnect failed.'))
       }
       return
     }
@@ -556,7 +579,7 @@ export default function App() {
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(cause instanceof Error ? cause.message : `${option.name} connection failed.`)
+      setError(friendlyError(cause, `${option.name} connection failed.`))
     }
   }
 
@@ -569,6 +592,17 @@ export default function App() {
     if (!wallet) {
       setStatus('error')
       setError('Connect a wallet on BSC testnet before encrypting a live book.')
+      return
+    }
+    if (chainId !== null && chainId !== BSC_TESTNET_CHAIN_ID) {
+      setStatus('error')
+      setError('Switch the wallet to BNB Smart Chain testnet (chain id 97) before encrypting a live book.')
+      return
+    }
+    const invalid = bookInputError(book, mark)
+    if (invalid) {
+      setStatus('error')
+      setError(invalid)
       return
     }
     setStatus('loading')
@@ -592,7 +626,7 @@ export default function App() {
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(errorMessage(cause, 'Live book submission failed.'))
+      setError(friendlyError(cause, 'Live book submission failed.'))
     }
   }
 
@@ -612,7 +646,7 @@ export default function App() {
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(errorMessage(cause, 'Public book read failed.'))
+      setError(friendlyError(cause, 'Public book read failed.'))
     }
   }
 
@@ -620,6 +654,16 @@ export default function App() {
     if (!wallet) {
       setStatus('error')
       setError('Connect a wallet on BSC testnet before wrapping USDCMock.')
+      return
+    }
+    if (chainId !== null && chainId !== BSC_TESTNET_CHAIN_ID) {
+      setStatus('error')
+      setError('Switch the wallet to BNB Smart Chain testnet (chain id 97) before wrapping.')
+      return
+    }
+    if (wrapAmount <= 0) {
+      setStatus('error')
+      setError('Wrap amount must be greater than zero.')
       return
     }
     setStatus('loading')
@@ -638,7 +682,7 @@ export default function App() {
       setStatus('idle')
     } catch (cause) {
       setStatus('error')
-      setError(errorMessage(cause, kind === 'wrap' ? 'Wrap failed.' : 'Unwrap failed.'))
+      setError(friendlyError(cause, kind === 'wrap' ? 'Wrap failed.' : 'Unwrap failed.'))
     }
   }
 
@@ -679,6 +723,9 @@ export default function App() {
             <a href="#how">How it works</a>
             <a href="#bnb">BNB Chain</a>
             <a href="#dashboard">Dashboard</a>
+            <a href="#deploy">Deploy</a>
+            <a href="#architecture">Architecture</a>
+            <a href="#mainnet">Mainnet path</a>
             <a href="#walkthrough">Walkthrough</a>
             <a href="#main">Desk</a>
           </nav>
@@ -724,6 +771,79 @@ export default function App() {
             CoverbitMarkOracle take the encrypted writes, and each hash is shown through confirmation.
           </p>
         </article>
+      </section>
+
+      <section className="panel deploy-panel" id="deploy" aria-labelledby="deploy-heading">
+        <div className="panel-head">
+          <h2 id="deploy-heading">Testnet deploy status</h2>
+          <p className="quiet">
+            CoverbitBook and CoverbitMarkOracle stay unset until a funded deploy prints real addresses.
+            This desk never invents them.
+          </p>
+        </div>
+        <dl className="public-list">
+          <div>
+            <dt>CoverbitBook</dt>
+            <dd>{deployedBook ?? 'Not deployed · missing address'}</dd>
+          </div>
+          <div>
+            <dt>CoverbitMarkOracle</dt>
+            <dd>{deployedOracle ?? 'Not deployed · missing address'}</dd>
+          </div>
+          <div>
+            <dt>What is needed</dt>
+            <dd>
+              A funded BSC testnet PRIVATE_KEY in the local shell only, tBNB for gas, then forge script
+              script/DeployCoverbit.s.sol --broadcast. Verify the printed addresses on BscScan testnet
+              before putting them in coverbit.config.json or Vercel.
+            </dd>
+          </div>
+          <div>
+            <dt>Blocked here</dt>
+            <dd>
+              No funded PRIVATE_KEY was available on the build VM. The hosted desk stays on the labeled
+              local demo.
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="panel architecture-panel" id="architecture" aria-labelledby="architecture-heading">
+        <div className="panel-head">
+          <h2 id="architecture-heading">Architecture</h2>
+          <p className="quiet">Owner wallet, Zama relayer, CoverbitBook, labeled oracle, and the lender bits.</p>
+        </div>
+        <ol className="arch-steps">
+          <li>The owner wallet encrypts inventory, hedge, collateral, entry, and limits with the Zama SDK.</li>
+          <li>The SDK talks to https://relayer.testnet.zama.org. BSC testnet needs no relayer API key.</li>
+          <li>CoverbitBook stores ciphertext handles and grants ACL rights to the owner, plus an optional auditor.</li>
+          <li>CoverbitMarkOracle posts a labeled simulated public mark. Positions stay encrypted.</li>
+          <li>computeRisk uses FHE compares and selects. Failed checks do not revert on secret values.</li>
+          <li>The owner requests public decrypt of three bits only. publishBits checks the KMS proof.</li>
+          <li>A lender reads owner, market id, timestamps, public mark, and the three bits.</li>
+        </ol>
+      </section>
+
+      <section className="panel mainnet-panel" id="mainnet" aria-labelledby="mainnet-heading">
+        <div className="panel-head">
+          <h2 id="mainnet-heading">Mainnet readiness path</h2>
+          <p className="quiet">
+            The hackathon desk stays on BSC testnet chain 97. Mainnet is a later path, not a live switch.
+          </p>
+        </div>
+        <ol className="arch-steps">
+          <li>Deploy and verify CoverbitBook and CoverbitMarkOracle on chain 97 first. That step is still blocked.</li>
+          <li>
+            Zama documents BSC mainnet chain 56 FHE contracts, including ACL
+            0xf54F39596A0CADd7b6f3611053e710CC334f5bc9. Those are protocol addresses, not Coverbit deploys.
+          </li>
+          <li>
+            This frontend SDK preset is bscTestnet only. A mainnet build needs a BSC mainnet FHE chain
+            config and the mainnet relayer https://relayer.mainnet.zama.org, which uses relayer auth.
+          </li>
+          <li>Replace mock USDC wrappers, the labeled test oracle, and self-reported inventory with production inputs.</li>
+          <li>Recheck HCU cost of computeRisk, add a real WalletConnect project ID, and keep PRIVATE_KEY off the frontend.</li>
+        </ol>
       </section>
 
       <div className="banner" role="status">
@@ -903,8 +1023,9 @@ export default function App() {
             <h2 id="wallet-heading">Connect a wallet</h2>
             <p className="quiet">
               MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect. Every option switches to chain 97.
-              WalletConnect stays off until VITE_WALLETCONNECT_PROJECT_ID or coverbit.config.json
-              walletConnectProjectId is set. No project ID is invented here.
+              If a wallet is missing, install it and retry. WalletConnect stays off until
+              VITE_WALLETCONNECT_PROJECT_ID or coverbit.config.json walletConnectProjectId is set. No
+              project ID is invented here.
             </p>
           </div>
           <div className="wallet-options">
@@ -952,6 +1073,12 @@ export default function App() {
           <a href={explorerTxUrl(txs[0].hash)} target="_blank" rel="noreferrer">
             {txs[0].hash}
           </a>
+        </p>
+      ) : null}
+      {mode === 'testnet' && !configured ? (
+        <p className="notice" role="status">
+          Live encrypt is blocked until CoverbitBook and CoverbitMarkOracle addresses are configured. Switch
+          back to Local demo to keep using the labeled sample books.
         </p>
       ) : null}
       {disconnected ? (
@@ -1092,13 +1219,27 @@ export default function App() {
                 </>
               ) : null}
               <div className="actions">
-                <button type="button" onClick={mode === 'demo' ? recordDemo : recordOnchain} disabled={busy}>
+                <button
+                  type="button"
+                  onClick={mode === 'demo' ? recordDemo : recordOnchain}
+                  disabled={busy || (mode === 'testnet' && !configured)}
+                >
                   {mode === 'demo' ? 'Record encrypted book' : 'Encrypt with Zama SDK'}
                 </button>
-                <button type="button" className="ghost" onClick={permitDecrypt} disabled={!session.recorded || busy}>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={permitDecrypt}
+                  disabled={!session.recorded || busy || (mode === 'testnet' && !configured)}
+                >
                   Permit decrypt
                 </button>
-                <button type="button" className="ghost" onClick={publishBits} disabled={!session.recorded || busy}>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={publishBits}
+                  disabled={!session.recorded || busy || (mode === 'testnet' && !configured)}
+                >
                   Request public bits
                 </button>
               </div>

@@ -152,8 +152,21 @@ h1 {
 }
 
 .status-panel,
-.walkthrough {
+.walkthrough,
+.deploy-panel,
+.architecture-panel,
+.mainnet-panel {
   margin: 16px 0;
+}
+
+.arch-steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: #ddd4c4;
+}
+
+.arch-steps li + li {
+  margin-top: 8px;
 }
 
 .dash-actions {

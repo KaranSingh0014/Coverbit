@@ -25,6 +25,7 @@ import CoverbitBookAbi from '../abi/CoverbitBook.json'
 import CoverbitMarkOracleAbi from '../abi/CoverbitMarkOracle.json'
 import type { BookInput, HedgeSide, RiskBits } from './risk'
 import { getWalletProvider } from './wallet'
+import { friendlyError } from './errors'
 import type { EIP1193Provider } from 'viem'
 
 export type EncryptedField = {
@@ -85,9 +86,7 @@ export function publicClient(): PublicClient {
 }
 
 export function errorMessage(cause: unknown, fallback: string): string {
-  if (cause instanceof Error && cause.message) return cause.message
-  if (typeof cause === 'string' && cause) return cause
-  return fallback
+  return friendlyError(cause, fallback)
 }
 
 export function asOwnerAddress(value: string): Address {
@@ -266,7 +265,14 @@ export async function readOracleMark(client = publicClient()): Promise<number> {
 }
 
 async function waitTx(client: PublicClient, hash: Hex) {
-  const receipt = await client.waitForTransactionReceipt({ hash })
+  const receipt = await Promise.race([
+    client.waitForTransactionReceipt({ hash }),
+    new Promise<never>((_, reject) => {
+      setTimeout(() => {
+        reject(new Error(`Timed out waiting for confirmation of ${hash}. Check BscScan testnet, then retry.`))
+      }, 120_000)
+    }),
+  ])
   if (receipt.status !== 'success') throw new Error(`Transaction reverted: ${hash}`)
   return receipt
 }
