@@ -267,7 +267,7 @@ Hosted demo: https://coverbit.vercel.app
 7. Open **Connect wallet**. MetaMask, Binance Wallet, and Coinbase Wallet work without a WalletConnect project ID. WalletConnect stays disabled until a real ID is configured.
 8. Use the dashboard to recheck the Zama testnet relayer. Live encrypt is the path that actually calls that relayer. The local demo logs that it did not.
 
-A walkthrough video and the same script are on the desk under Walkthrough. The hosted path a judge can run today is the labeled local demo.
+A walkthrough video, English captions, and the same script are on the desk under Walkthrough. The hosted path a judge can run today is the labeled local demo.
 
 ## Wallets
 
@@ -283,7 +283,7 @@ Every option asks the wallet to switch to chain 97.
 - **Owner desk:** enter or load a labeled sample, record the book, permit-decrypt internals, request bits, wrap or unwrap USDCMock
 - **Lender view:** query an owner, then read public mark, timestamps, market id, and the three bits only
 - **Dashboard:** path, chain, missing or configured addresses, Zama relayer status, transaction history
-- Empty, loading, error, disconnected-wallet, and transaction-hash states are on the desk
+- Empty, loading, error, missing-wallet, and transaction-hash states are on the desk
 
 ## License
 

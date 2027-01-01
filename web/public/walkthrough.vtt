@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:14.000
+Coverbit lets BNB Chain treasuries and market makers prove hedge, leverage, and drawdown limits to a lender without revealing the book.
+
+00:00:14.000 --> 00:00:30.000
+Judge path: stay on Local demo, load the labeled healthy sample, record the book, permit decrypt, then request public bits. Expect Pass / Pass / Pass.
+
+00:00:30.000 --> 00:00:42.000
+The hosted desk starts empty. Load the labeled healthy sample.
+
+00:00:42.000 --> 00:00:52.000
+Record the encrypted book, then permit decrypt. Owner internals stay on this desk.
+
+00:00:52.000 --> 00:01:00.000
+Request public bits. The healthy sample publishes Pass / Pass / Pass.
+
+00:01:00.000 --> 00:01:14.000
+Lender view hides inventory, hedge, entry, and liquidation. Only the three bits remain. These demo bits are labeled as computed in the clear.
+
+00:01:14.000 --> 00:01:26.000
+Load the labeled breach sample, record the book, and request bits again. Expect Fail on the broken checks.
+
+00:01:26.000 --> 00:01:38.000
+BSC testnet is selected. CoverbitBook and CoverbitMarkOracle addresses are unset, so live encrypt stays blocked and no addresses are invented.
+
+00:01:38.000 --> 00:01:50.000
+Connect wallet lists MetaMask, Binance Wallet, Coinbase Wallet, and WalletConnect. WalletConnect stays off until a real project ID is set.
+
+00:01:50.000 --> 00:02:05.000
+The dashboard shows missing Coverbit addresses and the Zama testnet relayer. The labeled local demo does not call that relayer.
+
+00:02:05.000 --> 00:02:25.000
+Deploy status stays honest: CoverbitBook and CoverbitMarkOracle are not deployed. Architecture and the mainnet path are documented below.
+
+00:02:25.000 --> 00:02:45.000
+Privacy model: what stays encrypted, who can decrypt, and the remaining leaks. Zama KMS and coprocessors still process ciphertexts.
+
+00:02:45.000 --> 00:03:15.000
+The hosted path a judge can run today is the labeled local demo on https://coverbit.vercel.app. Live FHE still needs verified testnet addresses.

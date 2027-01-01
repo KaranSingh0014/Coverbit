@@ -1,2 +1,3 @@
 User-agent: *
 Allow: /
+Sitemap: https://coverbit.vercel.app/sitemap.xml

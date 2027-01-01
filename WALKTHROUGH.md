@@ -12,4 +12,4 @@ Target length: about 3 minutes. Hosted desk: https://coverbit.vercel.app
 8. Recheck the Zama relayer on the dashboard. The labeled local demo does not call the relayer. A live encrypt would.
 9. Read the privacy model: what stays encrypted, who can decrypt, and the remaining leaks.
 
-The same script is on the site under Walkthrough, with the recorded video when `web/public/walkthrough.mp4` is present.
+The same script is on the site under Walkthrough, with the recorded video and English captions when `web/public/walkthrough.mp4` and `web/public/walkthrough.vtt` are present.

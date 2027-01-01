@@ -893,7 +893,7 @@ export default function App() {
       ) : null}
       {disconnected ? (
         <p className="notice" role="status">
-          Wallet disconnected. Connect MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect on chain 97, or switch back to the labeled local demo.
+          No wallet connected. Connect MetaMask, Binance Wallet, Coinbase Wallet, or WalletConnect on chain 97, or switch back to the labeled local demo.
         </p>
       ) : null}
       {wrongChain ? (
@@ -1438,6 +1438,7 @@ export default function App() {
         </div>
         <video className="walkthrough-video" controls preload="metadata">
           <source src="/walkthrough.mp4" type="video/mp4" />
+          <track kind="captions" src="/walkthrough.vtt" srcLang="en" label="English" default />
           Your browser cannot play the walkthrough video. Use the script below.
         </video>
         <ol className="walkthrough-script">
