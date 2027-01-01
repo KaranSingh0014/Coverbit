@@ -5,6 +5,7 @@ UI for Coverbit. See the repository README for architecture, setup, demo instruc
 ```bash
 cp .env.example .env
 npm install
+npm test
 npm run dev
 ```
 

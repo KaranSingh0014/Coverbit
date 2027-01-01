@@ -11,6 +11,7 @@ contract CoverbitMarkOracle {
     uint64 public updatedAt;
 
     event MarkPosted(bytes32 indexed marketId, uint64 mark, uint64 updatedAt, address indexed keeper);
+    event KeeperSet(address indexed previousKeeper, address indexed nextKeeper);
 
     error NotKeeper();
     error ZeroMark();
@@ -29,7 +30,9 @@ contract CoverbitMarkOracle {
     function setKeeper(address next) external {
         if (msg.sender != keeper) revert NotKeeper();
         if (next == address(0)) revert ZeroAddress();
+        address previous = keeper;
         keeper = next;
+        emit KeeperSet(previous, next);
     }
 
     /// @notice Post a simulated public mark. Calldata is visible to every observer.

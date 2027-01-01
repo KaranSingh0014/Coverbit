@@ -43,6 +43,15 @@ contract CoverbitBookTest is TestFhevm {
         book = new CoverbitBook(oracle);
     }
 
+    function test_oracleKeeperCanRotate() public {
+        address next = makeAddr("next-keeper");
+        oracle.setKeeper(next);
+        assertEq(oracle.keeper(), next);
+        vm.prank(next);
+        oracle.setMark(610);
+        assertEq(oracle.mark(), 610);
+    }
+
     function test_encryptAndStoreBook() public {
         _openAndRecord(owner, _healthyBook());
 

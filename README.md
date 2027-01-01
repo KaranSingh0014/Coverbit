@@ -8,6 +8,17 @@ Primary track: Zama, Confidential Onchain Finance, BSC testnet chain id 97.
 
 Live desk: https://coverbit.vercel.app
 
+## Judge path
+
+On https://coverbit.vercel.app, stay on **Local demo**:
+
+1. Load the labeled healthy sample, record the book, permit decrypt, then request public bits. Expect Pass / Pass / Pass.
+2. Switch to **Lender view**. Internals stay hidden. Only the three bits remain.
+3. Load the labeled breach sample and request bits again. Expect Fail on the broken checks.
+4. Open **BSC testnet**. If CoverbitBook and CoverbitMarkOracle are unset, the desk says so and does not invent addresses.
+
+Live FHE encrypt still needs a funded BSC testnet deploy. That step is blocked until a funded wallet is available.
+
 ## What this MVP does
 
 1. The browser app encrypts inventory, hedge size, hedge side, collateral, entry, and risk limits with the Zama SDK (`@zama-fhe/sdk`).
@@ -183,7 +194,7 @@ npm install
 npm run dev
 ```
 
-CI runs `forge soldeer install`, Foundry tests, `npm ci`, frontend lint, and `npm run build`.
+CI runs `forge soldeer install`, Foundry tests, `npm ci`, frontend lint, frontend risk tests, and `npm run build`.
 
 Open the local URL Vite prints. The desk starts in labeled local demo mode.
 
@@ -203,10 +214,12 @@ The same public values can live in `web/public/coverbit.config.json` (`book`, `o
 
 ```bash
 forge test -vv
+cd web && npm test
 ```
 
 Covered cases:
 
+- oracle keeper rotation
 - encrypt and store
 - owner decrypt
 - stranger decrypt failure
@@ -245,7 +258,7 @@ Until those addresses exist, leave `book` and `oracle` empty. The desk stays on 
 
 Hosted demo: https://coverbit.vercel.app
 
-1. Read the hero line. Coverbit is for BNB Chain treasuries and market makers proving limits to a lender.
+1. Read the hero line and the Judge path. Coverbit is for BNB Chain treasuries and market makers proving limits to a lender.
 2. Stay on **Local demo**. Load the labeled healthy sample.
 3. Record the book, permit decrypt, then request public bits. Expect Pass / Pass / Pass.
 4. Switch to **Lender view**. Internals stay hidden. Only the three bits remain.
@@ -254,7 +267,7 @@ Hosted demo: https://coverbit.vercel.app
 7. Open **Connect wallet**. MetaMask, Binance Wallet, and Coinbase Wallet work without a WalletConnect project ID. WalletConnect stays disabled until a real ID is configured.
 8. Use the dashboard to recheck the Zama testnet relayer. Live encrypt is the path that actually calls that relayer. The local demo logs that it did not.
 
-A 1–2 minute walkthrough video and the same script are on the desk under Walkthrough.
+A walkthrough video and the same script are on the desk under Walkthrough. The hosted path a judge can run today is the labeled local demo.
 
 ## Wallets
 
